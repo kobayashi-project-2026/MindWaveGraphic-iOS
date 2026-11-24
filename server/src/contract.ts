@@ -7,7 +7,8 @@ export const SCHEMA_VERSION = 1;
 export const MAX_BODY_BYTES = 16 * 1024;
 
 export const SCENES = ["interview", "study", "sports", "social", "daily", "other", "meeting", "speech"] as const;
-export const EXERCISES = ["breathing478", "box", "breathing214"] as const;
+// slide_puzzle・hand_acupressure は 2026-11-24 統合で追加（iPhone の改善方法: スライドパズル・手のツボ押し ne241033-znt fda5271）
+export const EXERCISES = ["breathing478", "box", "breathing214", "slide_puzzle", "hand_acupressure"] as const;
 export const STATES = ["under_aroused", "optimal_tension", "over_tense"] as const;
 export const HRV_TRENDS = ["up", "down", "flat", "unknown"] as const;
 export const TONES = ["calm", "focus", "alert", "ovld"] as const;

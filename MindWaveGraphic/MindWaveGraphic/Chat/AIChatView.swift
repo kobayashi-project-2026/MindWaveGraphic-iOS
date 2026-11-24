@@ -42,6 +42,65 @@ struct AIChatView: View {
                         .ignoresSafeArea()
 
                     VStack(spacing: 0) {
+                        // 上部バー（ne241033-znt fda5271 のデザイン）。2026-11-24 統合: ナビゲーションバーと二重にならないよう、こちらだけにした
+                        HStack {
+                            Button(action: { voice.cancelAll(); onClose() }) {
+                                HStack(spacing: 5) {
+                                    Image(systemName: "chevron.left")
+                                        .font(.system(size: 13, weight: .bold))
+                                    Text("戻る")
+                                        .font(.system(size: 14, weight: .semibold))
+                                }
+                                .foregroundStyle(.white)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 7)
+                                .background(Capsule().fill(Color.white.opacity(0.14)))
+                                .overlay(Capsule().strokeBorder(Color.cyan.opacity(0.35), lineWidth: 0.8))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("閉じる")
+                            .accessibilityIdentifier("chat_close_button")
+
+                            Spacer()
+
+                            Text("AI相談")
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(.white)
+                                .accessibilityAddTraits(.isHeader)
+
+                            Spacer()
+
+                            Button {
+                                voice.speaksReplies.toggle()
+                                if !voice.speaksReplies { voice.stopSpeaking() }
+                            } label: {
+                                Image(systemName: voice.speaksReplies ? "speaker.wave.2.fill" : "speaker.slash")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(voice.speaksReplies ? .cyan : .white)
+                                    .padding(8)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(voice.speaksReplies ? "返答の読み上げをやめる" : "返答を読み上げる")
+                            .accessibilityIdentifier("chat_speak_toggle")
+
+                            Button {
+                                isResetConfirmationPresented = true
+                            } label: {
+                                Image(systemName: "arrow.counterclockwise")
+                                    .font(.system(size: 14, weight: .semibold))
+                                    .foregroundStyle(chat.messages.isEmpty ? .white.opacity(0.3) : .white)
+                                    .padding(8)
+                                    .background(Circle().fill(Color.white.opacity(0.10)))
+                            }
+                            .buttonStyle(.plain)
+                            .disabled(chat.messages.isEmpty)
+                            .accessibilityLabel("会話をリセット")
+                            .accessibilityIdentifier("chat_reset_button")
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.top, 12)
+                        .padding(.bottom, 4)
                         statusBanner
                         // 全体UI 13・17・21: もこりんを会話の中心に大きく置く
                         mokorinHero(compact: compactHero, availableHeight: geo.size.height)
@@ -53,33 +112,7 @@ struct AIChatView: View {
                     }
                 }
             }
-            .navigationTitle("AI相談")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarBackground(.ultraThinMaterial, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("閉じる") { voice.cancelAll(); onClose() }
-                        .accessibilityIdentifier("chat_close_button")
-                }
-                ToolbarItemGroup(placement: .primaryAction) {
-                    Button {
-                        voice.speaksReplies.toggle()
-                        if !voice.speaksReplies { voice.stopSpeaking() }
-                    } label: {
-                        Image(systemName: voice.speaksReplies ? "speaker.wave.2.fill" : "speaker.slash")
-                    }
-                    .accessibilityLabel(voice.speaksReplies ? "返答の読み上げをやめる" : "返答を読み上げる")
-                    .accessibilityIdentifier("chat_speak_toggle")
-                    Button {
-                        isResetConfirmationPresented = true
-                    } label: {
-                        Image(systemName: "arrow.counterclockwise")
-                    }
-                    .disabled(chat.messages.isEmpty)
-                    .accessibilityLabel("会話をリセット")
-                    .accessibilityIdentifier("chat_reset_button")
-                }
-            }
+            .toolbar(.hidden, for: .navigationBar)
             .confirmationDialog("会話をリセットしますか？", isPresented: $isResetConfirmationPresented, titleVisibility: .visible) {
                 Button("リセットする", role: .destructive) { voice.cancelAll(); chat.reset() }
                 Button("キャンセル", role: .cancel) {}

@@ -7,8 +7,10 @@
 //
 // 移植で変えたこと（元の見た目・動きの式はそのまま使う）:
 // - 入力: 元の @State のスコアと Slider ではなく、GraphicInput.score（0〜100）を受け取る。Slider はプレビューだけ
-// - 隕石: 元は画像 "inseki" を描くが、画像がリポジトリにないため Canvas の図形（岩の形・クレーター・尾）で描く
-// - コックピット: 元は画像 "cockpit" を重ねるが、画像がないためホーム既存の CockpitFrameCanvas をそのまま使う（この View では描かない）
+// - 隕石: 元のとおり画像 "inseki" を描く（2026-11-24: ne241033-znt が fda5271 で追加した画像。白い背景は事前に透明化・縮小）。
+//   画像がないときだけ Canvas の図形（岩の形・クレーター・尾）で描く
+// - コックピット: 元のとおり画像 "cockpit" を重ねる（同上 fda5271 の画像。元の位置・拡大率・80 以上の揺れ 8pt）。
+//   画像がないときはホームが従来の CockpitFrameCanvas を描く
 // - 「STATUS : NORMAL / TENSION」の文字は出さない（未計測を「NORMAL」と断定しないため。状態はホームの状態カードが表示する）
 // - 未計測（GraphicDataStatus.unmeasured）は待機の表示: 星はゆっくり流れるだけで、隕石・雷・軌跡を出さない
 // - 視差効果を減らす（Reduce Motion）が ON のときは、星の速さを抑え、雷は点滅させずに薄く表示し、画面のフラッシュを出さない
@@ -24,6 +26,7 @@
 // データの取得・計算はしない（GraphicInput と表示用の状態だけを受け取る。Graphics/README.md の決まり）。
 
 import SwiftUI
+import UIKit
 
 // MARK: - 表示用のデータの状態
 
@@ -75,6 +78,20 @@ struct HarukaSpaceGraphicView: View {
                     HarukaLightningCanvas(score: score, reduceMotion: reduceMotion)
                 }
 
+                // コックピット（元: ContentView の Image("cockpit")。offset y 40・scaleEffect 1.30 × 1.4・80 以上で 8pt 揺れる）
+                if Self.hasCockpitImage {
+                    HarukaShake(active: shakes, amplitude: 8) {
+                        Image("cockpit")
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: geo.size.width, height: geo.size.height)
+                            .offset(y: 40)
+                            .scaleEffect(x: 1.30, y: 1.4)
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+
                 // もこりんの座席（元の位置: 幅 0.7・高さ 0.8。ホームでは下部をダッシュボードが覆うため少し上げる）
                 HarukaShake(active: shakes, amplitude: 4) {
                     HarukaMocorinSeatView(pose: mokorinPose)
@@ -94,6 +111,9 @@ struct HarukaSpaceGraphicView: View {
         .accessibilityElement()
         .accessibilityLabel(accessibilityText)
     }
+
+    /// コックピットの画像があるか（ないときはホームが CockpitFrameCanvas を描く）
+    static let hasCockpitImage: Bool = UIImage(named: "cockpit") != nil
 
     /// 元の式: 30 以下 青 / 60 以下 黒 / それ以上 赤。未計測は黒
     private var backgroundColor: Color {
@@ -184,6 +204,8 @@ struct HarukaStarfieldCanvas: View {
         return Color(hue: max(0, 0.13 - (t - 0.70) / 0.30 * 0.13), saturation: 0.9, brightness: 1.0)
     }
 
+    static let hasMeteorImage: Bool = UIImage(named: "inseki") != nil
+
     private var starOpacity: Double {
         standby ? 0.5 : 0.75 + 0.25 * min(1, max(0, confidence))
     }
@@ -227,7 +249,8 @@ struct HarukaStarfieldCanvas: View {
                     }
                 }
 
-                // 隕石（元: 画像 "inseki"。画像がないため図形で描く）
+                // 隕石（元: 画像 "inseki"。元と同じ向き・回転で描く。画像がなければ図形）
+                let inseki: GraphicsContext.ResolvedImage? = Self.hasMeteorImage ? context.resolve(Image("inseki")) : nil
                 for i in 0..<meteorCount {
                     let seed = Double(i * 137 + 1000)
                     let x3d = CGFloat(sin(seed * 15.23) * 350)
@@ -240,8 +263,17 @@ struct HarukaStarfieldCanvas: View {
                     let y = centerY + y3d * perspective
                     let meteorSize = min(max(8, perspective * 80), 100)
                     let center = CGPoint(x: x + meteorSize / 2, y: y + meteorSize / 2)
-                    Self.drawMeteor(in: &context, center: center, size: meteorSize, seed: i,
-                                    vanishing: CGPoint(x: centerX, y: centerY), heat: intensity, flip: x > centerX)
+                    if let inseki {
+                        context.drawLayer { layer in
+                            layer.translateBy(x: center.x, y: center.y)
+                            if x > centerX { layer.scaleBy(x: -1, y: 1) }
+                            layer.rotate(by: .radians(Double.pi / 6))
+                            layer.draw(inseki, in: CGRect(x: -meteorSize / 2, y: -meteorSize / 2, width: meteorSize, height: meteorSize))
+                        }
+                    } else {
+                        Self.drawMeteor(in: &context, center: center, size: meteorSize, seed: i,
+                                        vanishing: CGPoint(x: centerX, y: centerY), heat: intensity, flip: x > centerX)
+                    }
                 }
             }
         }

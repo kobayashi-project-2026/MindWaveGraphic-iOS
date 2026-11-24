@@ -16,14 +16,26 @@ enum GuideExercise: String, CaseIterable, Identifiable {
     case breathing478 = "breathing478"
     case box          = "box"
     case breathing214 = "breathing214"
+    /// スライドパズル（ne241033-znt fda5271 の CalmPuzzleView）。2026-11-24 統合で記録・再測定の対象に追加
+    case slidePuzzle  = "slide_puzzle"
+    /// 手のツボ押し（ne241033-znt fda5271 の HandAcupressureGuideView）。同上
+    case handAcupressure = "hand_acupressure"
 
     var id: String { rawValue }
+
+    /// 呼吸のタイマー・円のガイドを使う方法か
+    var isBreathing: Bool { self == .breathing478 || self == .box || self == .breathing214 }
+
+    /// 呼吸法だけ（呼吸法の選択・切り替えの一覧で使う）
+    static var breathingCases: [GuideExercise] { allCases.filter(\.isBreathing) }
 
     var title: String {
         switch self {
         case .breathing478: return "4-7-8"
         case .box:          return "BOX"
         case .breathing214: return "2-1-4"
+        case .slidePuzzle:  return "スライドパズル"
+        case .handAcupressure: return "手のツボ押し"
         }
     }
 
@@ -32,6 +44,8 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return "リラックス"
         case .box:          return "集中力向上"
         case .breathing214: return "緊張緩和"
+        case .slidePuzzle:  return "気持ちの切り替え"
+        case .handAcupressure: return "セルフケア"
         }
     }
 
@@ -40,6 +54,8 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return "深い鎮静効果。緊張・不安の解消に。"
         case .box:          return "集中と落ち着きを同時に高める。"
         case .breathing214: return "手軽にできる緊張緩和呼吸。"
+        case .slidePuzzle:  return "1から順に並べて、気持ちを切り替える。"
+        case .handAcupressure: return "手のひらのツボをやさしく押して、こわばりをほぐす。"
         }
     }
 
@@ -48,6 +64,8 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return "moon.zzz"
         case .box:          return "square.dashed"
         case .breathing214: return "wind"
+        case .slidePuzzle:  return "square.grid.3x3.fill"
+        case .handAcupressure: return "hand.raised.fill"
         }
     }
 
@@ -56,6 +74,7 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return "4 · 7 · 8"
         case .box:          return "4 · 4 · 4 · 4"
         case .breathing214: return "2 · 1 · 4"
+        case .slidePuzzle, .handAcupressure: return ""
         }
     }
 
@@ -65,6 +84,7 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return 4
         case .box:          return 4
         case .breathing214: return 2
+        case .slidePuzzle, .handAcupressure: return 0
         }
     }
     var hold1Seconds: Int {
@@ -72,6 +92,7 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return 7
         case .box:          return 4
         case .breathing214: return 1
+        case .slidePuzzle, .handAcupressure: return 0
         }
     }
     var exhaleSeconds: Int {
@@ -79,6 +100,7 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return 8
         case .box:          return 4
         case .breathing214: return 4
+        case .slidePuzzle, .handAcupressure: return 0
         }
     }
     var hold2Seconds: Int {
@@ -86,6 +108,7 @@ enum GuideExercise: String, CaseIterable, Identifiable {
         case .breathing478: return 0
         case .box:          return 4
         case .breathing214: return 0
+        case .slidePuzzle, .handAcupressure: return 0
         }
     }
     var cycleTotal: Int { inhaleSeconds + hold1Seconds + exhaleSeconds + hold2Seconds }

@@ -22,7 +22,6 @@ struct HomeView: View {
     @Binding var selectedTab: Int
 
     @State private var showStatusDetail     = false
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAcuteStart       = false
     @State private var openAcuteCheckInAfterDismiss = false
     /// 緊張の高まりの知らせ（状態が高い緊張に変わったときだけ数秒表示）
@@ -129,11 +128,6 @@ struct HomeView: View {
         return .unmeasured
     }
 
-    /// 宇宙グラフィックの窓枠の揺れ（元の条件: スコア 80 以上。未計測・Reduce Motion では揺らさない）
-    private var cockpitShakes: Bool {
-        GraphicStyle.current == .haruka && graphicDataStatus != .unmeasured && !reduceMotion && displayInput.score >= 80
-    }
-
     /// 表示中のスコアから決めた状態（グラフィックの色と一致させる）
     private var displayState: MindState { MindState.from(score: displayInput.score) }
 
@@ -174,21 +168,23 @@ struct HomeView: View {
                 // 1. 宇宙背景
                 Color(red: 0, green: 0.005, blue: 0.038).ignoresSafeArea()
 
-                // 2. 星グラフィック (主役)
+                // 2. 宇宙グラフィック（HarukaSasaki-bit さん 014d590。コックピット・隕石の画像は ne241033-znt fda5271）。
+                //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 GraphicHostView(input: displayInput)
                     .environment(\.graphicDataStatus, graphicDataStatus)
                     .frame(maxWidth: .infinity)
                     .frame(height: graphicH)
+                    .clipped()
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
 
-                // 3. コックピット窓枠 (ほぼ黒)。宇宙グラフィック（HarukaSasaki-bit さん・014d590）ではスコア 80 以上で左右 8pt 揺れる
-                HarukaShake(active: cockpitShakes, amplitude: 8) {
+                // 3. コックピット窓枠。宇宙グラフィックがコックピットの画像を描くときは描かない（窓枠の二重表示を避ける）
+                if !(GraphicStyle.current == .haruka && HarukaSpaceGraphicView.hasCockpitImage) {
                     CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+                        .frame(height: graphicH)
+                        .ignoresSafeArea(edges: .top)
+                        .allowsHitTesting(false)
                 }
-                    .frame(height: graphicH)
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
 
                 // 4. ヘッダー上端グラデーション (可読性確保)
                 VStack(spacing: 0) {
@@ -263,10 +259,11 @@ struct HomeView: View {
                 // 7. コックピット計器パネルの右端から横スライドでひょこっと登場するもこりん（計測データがあるときだけ）
                 VStack(spacing: 0) {
                     Spacer()
-                    if edgeGuideActive {
+                    // ne241033-znt fda5271: もこりんはホームに常に登場する（1 つだけ表示。未計測では状態を言わない）
                     MokorinCockpitPopupView(
                         isHyperTension: isHyperTensionState,
                         score: displayInput.score,
+                        hasScore: hasDisplayData,
                         onTapNavigateToGuide: {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
                                 selectedTab = 1
@@ -274,7 +271,6 @@ struct HomeView: View {
                         }
                     )
                     .padding(.bottom, dashH + 2)
-                    }
                 }
                 .zIndex(40)
 
@@ -289,15 +285,6 @@ struct HomeView: View {
             withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
                 buttonPulse = true
             }
-            #if DEBUG
-            // シミュレーター検証用: MW_MOCK_SCORE=<0〜100> でデモ値（Mock）を表示する。
-            // 2026-11-24 の統合で起動時のデモ表示がなくなったため（急性緊張スコア ne241223-rgb）、グラフィックの確認に使う
-            if let s = ProcessInfo.processInfo.environment["MW_MOCK_SCORE"], let v = Double(s),
-               !viewModel.isMockMode, !viewModel.isAcuteSessionRunning {
-                viewModel.mockScore = min(100, max(0, v))
-                viewModel.setMockMode(true)
-            }
-            #endif
         }
         .sheet(isPresented: $showAcuteStart, onDismiss: {
             if openAcuteCheckInAfterDismiss {
@@ -1059,7 +1046,7 @@ private struct HomeAcuteStartSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 22) {
                     if hasInitialRating {
-                        Text("STEP 3.5で答えた緊張の強さを、今回の計測の基準にします。")
+                        Text("状況確認の「今、どのくらい緊張やストレスを感じている？」の答えを、今回の計測の基準にします。")
                             .font(.system(size: 14))
                         Text("直近5分に運動しましたか？")
                             .font(.system(size: 17, weight: .semibold))
@@ -1089,9 +1076,9 @@ private struct HomeAcuteStartSheet: View {
                         .disabled(exercisedRecently == nil || isStarting)
                         .opacity(exercisedRecently == nil ? 0.4 : 1)
                     } else {
-                        Text("計測を始めるには、状況確認のSTEP 3.5で今の緊張の強さを回答してください。")
+                        Text("計測を始めるには、状況確認で「今、どのくらい緊張やストレスを感じている？」に答えてください。")
                             .font(.system(size: 15))
-                        Button("STEP 3.5へ回答") { onReviewCheckIn() }
+                        Button("状況確認で答える") { onReviewCheckIn() }
                             .font(.system(size: 15, weight: .semibold))
                             .foregroundStyle(.cyan)
                     }

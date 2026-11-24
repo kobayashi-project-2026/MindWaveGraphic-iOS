@@ -79,6 +79,7 @@ const SCENE_LABELS: Record<string, string> = {
 };
 const EXERCISE_LABELS: Record<string, string> = {
   breathing478: "4-7-8呼吸", box: "ボックス呼吸", breathing214: "2-1-4呼吸",
+  slide_puzzle: "スライドパズル", hand_acupressure: "手のツボ押し",
 };
 const STATE_LABELS: Record<string, string> = {
   under_aroused: "落ち着き", optimal_tension: "集中中間域", over_tense: "高緊張",
@@ -87,7 +88,7 @@ const STATE_LABELS: Record<string, string> = {
 /** モデルへの指示（システム側）。医療的表現の禁止・入力にない数値の創作禁止を明示する */
 export const INSTRUCTIONS = [
   "あなたは呼吸ガイドアプリ「Mind Wave Graphic」のセルフケア振り返りコーチです。",
-  "ユーザーが行った呼吸ガイド1回分の要約(JSON)をもとに、日本語で短い振り返りを作成します。",
+  "ユーザーが行ったセルフケア（呼吸法・スライドパズル・手のツボ押しのいずれか）1回分の要約(JSON)をもとに、日本語で短い振り返りを作成します。",
   "必ず守ること:",
   "- 医療的な診断・病名・治療・薬・生理学的な仕組み（神経系など）には触れない。断定しない。",
   "- 入力にない数値・事実を作らない。心拍が null の場合は心拍に言及しない。",

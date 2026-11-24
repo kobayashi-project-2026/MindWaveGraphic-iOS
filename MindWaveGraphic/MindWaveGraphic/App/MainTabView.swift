@@ -126,6 +126,13 @@ struct MainTabView: View {
             if ProcessInfo.processInfo.environment["MW_FLOW_AUTOPILOT"] == "1" {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) { navManager.select(.guide) }
             }
+            // シミュレーター検証用: MW_MOCK_SCORE=<0〜100> でデモ値（Mock）を表示する。
+            // 2026-11-24 の統合で起動時のデモ表示がなくなったため（急性緊張スコア ne241223-rgb）、グラフィックの確認に使う
+            if let s = ProcessInfo.processInfo.environment["MW_MOCK_SCORE"], let v = Double(s),
+               !viewModel.isMockMode, !viewModel.isAcuteSessionRunning {
+                viewModel.mockScore = min(100, max(0, v))
+                viewModel.setMockMode(true)
+            }
             // シミュレーター検証用（INITIAL_TAB と同様）: INITIAL_SCREEN=<AppScreen の case 名> で起動直後に遷移する
             if let name = ProcessInfo.processInfo.environment["INITIAL_SCREEN"],
                let screen = AppScreen.allCases.first(where: { "\($0)" == name }) {

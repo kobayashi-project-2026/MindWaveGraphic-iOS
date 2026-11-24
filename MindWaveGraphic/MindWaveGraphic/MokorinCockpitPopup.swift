@@ -12,6 +12,8 @@ import Combine
 struct MokorinCockpitPopupView: View {
     let isHyperTension: Bool
     let score: Double
+    /// スコアがあるか（未計測のときは、状態を言わずに計測をすすめる。2026-11-24 統合）
+    var hasScore: Bool = true
     let onTapNavigateToGuide: () -> Void
 
     @State private var isVisible = false
@@ -83,13 +85,17 @@ struct MokorinCockpitPopupView: View {
     private func triggerAppearance(forceHyperAlert: Bool) {
         hideTask?.cancel()
 
+        // 試作スコア（ne241223-rgb・未検証）だけで気持ちを言い切らない言い回しにする（2026-11-24 統合）
         if forceHyperAlert {
-            speechText = "緊張しているね！\n一緒に改善してみようか！"
+            speechText = "緊張が高めかも？\n一緒に整えてみようか！"
             mokorinPose = mokorinPose.with(.calm, .wave)
         } else {
-            let calmMessages = [
-                "いい調子だね！\nリラックスできてるよ！",
+            let calmMessages = hasScore ? [
+                "今の感じはどうかな？\n無理せずいこうね！",
                 "深呼吸してみようか！\nゆっくり吸って〜吐いて〜",
+                "宇宙の星がきれいだね！\n無理せずいこうね！"
+            ] : [
+                "「計測開始」で\n今の様子を一緒に見てみよう！",
                 "宇宙の星がきれいだね！\n無理せずいこうね！"
             ]
             speechText = calmMessages.randomElement() ?? calmMessages[0]

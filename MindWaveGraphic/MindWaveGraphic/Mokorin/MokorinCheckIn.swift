@@ -175,8 +175,12 @@ nonisolated enum EventTiming: String, CaseIterable, Codable, Sendable {
 
 nonisolated enum FeelingKind: String, CaseIterable, Codable, Sendable {
     case tense, anxious, rushed, unconfident, irritated, unsure
+    /// 楽しみ・楽しみだけど不安もある（ne241033-znt fda5271 の状況確認の選択肢。2026-11-24 統合で追加）
+    case excited, mixed
     var label: String {
         switch self {
+        case .excited: return "楽しみ"
+        case .mixed: return "楽しみだけど不安もある"
         case .tense: return "緊張している"
         case .anxious: return "不安・心配"
         case .rushed: return "焦っている"
@@ -211,8 +215,11 @@ nonisolated enum AcuteTensionChoice: String, CaseIterable, Codable, Sendable {
 
 nonisolated enum WorryCause: String, CaseIterable, Codable, Sendable {
     case failure, othersView = "others_view", speaking, outcome, ability, comparison, unknown, other
+    /// 特に気になることはない（ne241033-znt fda5271 の選択肢。2026-11-24 統合で追加）
+    case nothing = "none"
     var label: String {
         switch self {
+        case .nothing: return "特にない"
         case .failure: return "失敗してしまいそう"
         case .othersView: return "人からどう思われるか気になる"
         case .speaking: return "うまく話せるか不安"

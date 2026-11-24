@@ -11,8 +11,9 @@ export const ACTIVITY = ["exercised", "light", "usual", "little"] as const;
 export const CONDITION = ["energetic", "slightly_tired", "very_tired", "sluggish", "unwell"] as const;
 export const SITUATION = ["presentation", "interview_exam", "communication", "important_event", "restless", "other"] as const;
 export const TIMING = ["soon", "today", "tomorrow_or_later", "finished", "not_specific"] as const;
-export const EMOTION = ["tense", "anxious", "rushed", "unconfident", "irritated", "unsure"] as const;
-export const CAUSES = ["failure", "others_view", "speaking", "outcome", "ability", "comparison", "unknown", "other"] as const;
+// excited・mixed・none は 2026-11-24 統合で追加（iPhone の状況確認画面 ne241033-znt fda5271 の選択肢「楽しみ！」「楽しみだけど不安もある」「特にない」）
+export const EMOTION = ["tense", "anxious", "rushed", "unconfident", "irritated", "unsure", "excited", "mixed"] as const;
+export const CAUSES = ["failure", "others_view", "speaking", "outcome", "ability", "comparison", "unknown", "other", "none"] as const;
 export const BODY = ["heart_pounding", "shallow_breath", "trembling", "tense_muscles", "foggy", "none", "unsure"] as const;
 export const SUPPORT = ["calm_down", "organize", "confidence", "refresh", "find_method", "unsure"] as const;
 

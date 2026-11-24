@@ -223,6 +223,8 @@ nonisolated enum MokorinScript {
             case .rushed: return "焦っているんだね。"
             case .anxious: return "不安や心配があるんだね。"
             case .tense: return "緊張しているんだね。"
+            case .excited: return "楽しみにしているんだね。"
+            case .mixed: return "楽しみな気持ちと不安な気持ち、両方あるんだね。"
             }
         }
         if changed.contains(.body), c.body?.value.contains(.shallowBreath) == true {

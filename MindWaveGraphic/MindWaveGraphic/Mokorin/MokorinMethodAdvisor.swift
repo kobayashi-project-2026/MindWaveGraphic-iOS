@@ -19,6 +19,8 @@ nonisolated enum ImprovementMethod: String, CaseIterable, Codable, Sendable {
     case muscleRelaxation = "muscle_relaxation", stretch, grounding, shortBreak = "short_break"
     case worrySort = "worry_sort", openingPractice = "opening_practice", strengthReview = "strength_review"
     case answerPractice = "answer_practice", stateCheck = "state_check", talkMore = "talk_more", rest
+    /// スライドパズル・手のツボ押し（ne241033-znt fda5271 の画面。2026-11-24 統合で推薦の対象に追加）
+    case slidePuzzle = "slide_puzzle", handAcupressure = "hand_acupressure"
 
     var title: String {
         switch self {
@@ -36,6 +38,8 @@ nonisolated enum ImprovementMethod: String, CaseIterable, Codable, Sendable {
         case .stateCheck: return "今の状態を確かめる"
         case .talkMore: return "もこりんと話して整理する"
         case .rest: return "休む"
+        case .slidePuzzle: return "スライドパズル"
+        case .handAcupressure: return "手のツボ押し"
         }
     }
 
@@ -115,11 +119,11 @@ nonisolated enum MokorinMethodAdvisor {
         let refreshP = {
             add(.grounding, "気持ちを切り替えたいときは、まわりに意識を向けると今に戻りやすいよ")
             if tenseBody { add(.stretch, "体に力が入っていると話していたから、肩や首をほぐそう") }
-            else { add(.shortBreak, "少し間をあけると切り替えやすいよ", 60) }
+            else { add(.slidePuzzle, "パズルに集中すると、気持ちを切り替えやすいよ", 180) }
         }
         let calmP = {
             breathing(tension >= 75 ? "緊張が強いと話していたから、ゆっくり吐く呼吸で落ち着こう" : "落ち着きたいと話していたから、呼吸のペースを整えよう")
-            add(tenseBody ? .stretch : .muscleRelaxation, tenseBody ? "体に力が入っていると話していたから、肩や首をほぐそう" : "力を入れて抜くと、体のこわばりに気づきやすいよ")
+            add(tenseBody ? .handAcupressure : .muscleRelaxation, tenseBody ? "体に力が入っていると話していたから、手のツボをやさしく押してほぐそう" : "力を入れて抜くと、体のこわばりに気づきやすいよ")
         }
         let unsureP = {
             add(.stateCheck, "今の状態がよく分からないときは、まず一言にしてみよう")
@@ -171,6 +175,17 @@ extension ImprovementMethod {
         case .breathing478: return .breathing478
         case .box: return .box
         case .breathing214: return .breathing214
+        case .slidePuzzle: return .slidePuzzle
+        case .handAcupressure: return .handAcupressure
+        }
+    }
+
+    /// パズル・ツボ押し（呼吸のタイマーではなく専用の画面で行う方法）
+    var interactiveExercise: GuideExercise? {
+        switch self {
+        case .slidePuzzle: return .slidePuzzle
+        case .handAcupressure: return .handAcupressure
+        default: return nil
         }
     }
 }
