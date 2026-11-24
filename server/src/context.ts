@@ -188,6 +188,7 @@ export const CONTEXT_INSTRUCTIONS = [
   "- 答えていない・雑談や質問だったときは、短く答えてから、今尋ねている項目にやさしく話を戻す（質問は 1 つだけ）。",
   "- tension_level と tension_candidate は常に null。緊張の強さは本人がアプリの 3 択で答える（会話の言葉から決めない）。",
   "- 本人がはっきり言った内容だけを入れる。言っていない項目を回答済みにしない。",
+  "- sleep の unknown は「覚えていない」「分からない」と言ったときだけ。「あまり眠れなかった」「寝不足」のように時間が分からない答えは sleep を null にし、reply で時間をやさしく確かめる（例:「あまり眠れなかったんだね。だいたい何時間くらいだった？」）。同じように、選択肢の『分からない』系の値（emotion の unsure・causes の unknown・body_signals の unsure）は本人がそう言ったときだけ使う。",
 ].join("\n");
 
 /** OpenAI Structured Outputs（strict）に渡す JSON Schema */

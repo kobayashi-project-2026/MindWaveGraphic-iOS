@@ -121,6 +121,22 @@ enum AIConnectionTests {
             T.expectEqual(q2.current?.slot, .sleep, "答えていなければ同じ質問のまま")
         }
 
+        T.test("実通信（2026-11-25）の再現: 「あまり眠れなかった」を AI が『覚えていない』と読んでも回答にしない。「4時間くらい」は回答") {
+            var q = CheckInQuestionnaire()
+            var unknown = ContextAssistCheckInResultDTO(); unknown.sleep = "unknown"
+            let r = q.consult("昨日はあまり眠れなかった", ai: (unknown, "あまり眠れなかったんだね。つらかったね。"), now: Date())
+            T.expect(!r.answeredCurrent, "回答済みにしない")
+            T.expectEqual(q.current?.slot, .sleep, "睡眠の質問のまま（選択肢で答えてもらう）")
+            T.expect(q.checkIn.sleep == nil, "記録しない")
+            var hours = ContextAssistCheckInResultDTO(); hours.sleep = "3_5h"
+            let r2 = q.consult("昨日は4時間くらいしか眠れなかった", ai: (hours, "4時間くらいだったんだね。睡眠が短くて大変だったね。"), now: Date())
+            T.expect(r2.answeredCurrent, "時間が分かれば回答")
+            T.expectEqual(q.checkIn.sleep?.value, .h3to5)
+            var q2 = CheckInQuestionnaire()
+            let r3 = q2.consult("覚えてないな", ai: (unknown, "覚えていなくても大丈夫だよ。"), now: Date())
+            T.expect(r3.answeredCurrent && q2.checkIn.sleep?.value == .unknown, "本人が覚えていないと言えば『あまり覚えていない』")
+        }
+
         await T.test("状況確認の AI: 同意とサーバー設定があるときだけ送る。step=checkin・今の質問・伏せた文章・緊張の強さなし。失敗は端末内") {
             let store = ChatTextConsentStore(defaults: T.freshDefaults("checkin-ai"))
             let client = FakeContextClient.returning(reply: "なるほど、4時間だったんだね。", scene: nil)

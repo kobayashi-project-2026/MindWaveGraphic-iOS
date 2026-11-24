@@ -305,10 +305,32 @@ nonisolated struct CheckInQuestionnaire: Equatable, Sendable {
             return ("下の3つから、いちばん近いものを選んでね。答えたくないときは「この質問はとばす」でも大丈夫だよ。", false)
         }
         var e = CheckInExtractor.extract(text, asked: asked)
-        if let aiCheckIn = ai?.checkIn {
+        if var aiCheckIn = ai?.checkIn {
+            // 「分からない」系の値は、本人がそう言ったときだけ使う（2026-11-25 の実通信で「あまり眠れなかった」→ 覚えていない と読まれた）
+            let saysUnknown = ["覚えて", "わから", "分から", "わかんない", "不明"].contains { text.contains($0) }
+            if !saysUnknown {
+                if aiCheckIn.sleep == SleepAmount.unknown.rawValue { aiCheckIn.sleep = nil }
+                if aiCheckIn.emotion == FeelingKind.unsure.rawValue { aiCheckIn.emotion = nil }
+                aiCheckIn.causes = aiCheckIn.causes?.filter { $0 != WorryCause.unknown.rawValue }
+                aiCheckIn.bodySignals = aiCheckIn.bodySignals?.filter { $0 != BodySignal.unsure.rawValue }
+            }
             // AI の読み取り（列挙値のみ）を優先し、端末内の抽出で補う
             e = aiCheckIn.merged(over: e)
-            e.tentative = []
+        }
+        // はっきりしない推定（tentative）は回答として記録しない（勝手に回答済みにしない。選択肢で答えてもらう）
+        for slot in e.tentative {
+            switch slot {
+            case .sleep: e.sleep = nil
+            case .activity: e.activity = nil
+            case .condition: e.condition = nil
+            case .situation: e.situation = nil
+            case .timing: e.timing = nil
+            case .emotion: e.emotion = nil
+            case .tension: e.tension = nil
+            case .cause: e.causes = []
+            case .body: e.body = []
+            case .support: e.support = nil
+            }
         }
         e.tension = nil  // 旧 0〜100 の数値・AI の推定は記録しない（1223 の STEP 3.5 の 3 択だけを使う）
         if e.situationNote != nil { checkIn.situationNote = e.situationNote }

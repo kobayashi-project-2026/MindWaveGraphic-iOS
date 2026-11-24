@@ -104,6 +104,9 @@ struct GuideFlowView: View {
     /// パズル・ツボ押しを始めた時刻（実施時間の記録用）
     @State private var toolStartedAt: Date? = nil
     @State private var didPreselectCategory = false
+    /// AI 相談で利用者が選んだ方法（見出しに出し、手順の方法なら開いておく。2026-11-25 実通信テストで修正）
+    @State private var chosenMethod: ImprovementMethod? = nil
+    @State private var expandedStepMethods: Set<ImprovementMethod> = []
     
     /// 整わなかったときに「もう一度やる / 別の方法を試す」を出す（PR #13）
     private var needsRetryOptions: Bool {
@@ -959,7 +962,14 @@ struct GuideFlowView: View {
                     sectionHeader("手順を見て自分で", note: "タイマーなし")
                     VStack(spacing: 8) {
                         ForEach(stepOnlyMethods, id: \.self) { method in
-                            DisclosureGroup {
+                            DisclosureGroup(isExpanded: Binding(
+                                get: { expandedStepMethods.contains(method) || chosenMethod == method },
+                                set: { open in
+                                    if open { expandedStepMethods.insert(method) } else {
+                                        expandedStepMethods.remove(method)
+                                        if chosenMethod == method { chosenMethod = nil }
+                                    }
+                                })) {
                                 VStack(alignment: .leading, spacing: 4) {
                                     ForEach(Array(method.steps.enumerated()), id: \.offset) { i, stepText in
                                         Text("\(i + 1). \(stepText)")
@@ -1046,6 +1056,7 @@ struct GuideFlowView: View {
         private func applyPreferredMethod() {
             guard step == .exerciseSelection, let m = flowState.preferredImprovementMethod else { return }
             flowState.preferredImprovementMethod = nil
+            chosenMethod = m
             if let ex = m.interactiveExercise {
                 selectedCategory = ex == .slidePuzzle ? .puzzle : .acupressure
             } else if let ex = m.guideExercise {
@@ -1154,7 +1165,12 @@ struct GuideFlowView: View {
         private var stepOnlyMethods: [ImprovementMethod] {
             let recs = methodRecommendations.map(\.method).filter { $0.guideExercise == nil && !$0.steps.isEmpty && $0 != .rest }
             let base: [ImprovementMethod] = [.stretch, .muscleRelaxation, .grounding]
-            return recs + base.filter { !recs.contains($0) }
+            let list = recs + base.filter { !recs.contains($0) }
+            // AI 相談で選んだ手順の方法は先頭に（一覧になければ加える）
+            if let m = chosenMethod, m.guideExercise == nil, m.interactiveExercise == nil, !m.steps.isEmpty {
+                return [m] + list.filter { $0 != m }
+            }
+            return list
         }
         
         private func sectionHeader(_ title: String, note: String) -> some View {
@@ -2073,6 +2089,7 @@ struct GuideFlowView: View {
 
         /// 上部の「〜がおすすめ」
         private var recommendedHeadline: String {
+            if let m = chosenMethod { return m.title }
             if recommendedCategory != .breathing, let m = methodRecommendations.first?.method { return m.title }
             return (recommendedExercise.map { ImprovementMethod.from($0).title }) ?? methodRecommendations.first?.method.title ?? "呼吸法"
         }
@@ -2090,6 +2107,7 @@ struct GuideFlowView: View {
         }
         
         private var recommendationReason: String? {
+            if chosenMethod != nil { return "AI相談で選んだ方法だよ。始めるかどうかは、あなたが決めてね" }
             if recommendedCategory != .breathing, let first = methodRecommendations.first { return first.reason }
             if let ex = recommendedExercise, let rec = methodRecommendations.first(where: { $0.method.guideExercise == ex }) {
                 return rec.reason

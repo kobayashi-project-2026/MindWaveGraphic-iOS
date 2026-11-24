@@ -114,8 +114,17 @@ createServer(async (req, res) => {
     body: req.method === "GET" || req.method === "HEAD" ? undefined : body,
   });
   const response = await handler(request, env);
+  const out = Buffer.from(await response.arrayBuffer());
+  // 実通信テストの確認用（架空のデータだけで使う）: DEV_SHOW_REPLY_TEXT=1 のとき、AI の返答と構造化された結果をこの端末に表示する。
+  // 既定では表示しない（会話本文をログに残さない）。ファイルには書かない
+  if (process.env.DEV_SHOW_REPLY_TEXT === "1" && response.status === 200 && req.url !== "/v1/health") {
+    try {
+      const j = JSON.parse(out.toString("utf8"));
+      console.warn(`[dev-server][reply] ${req.url} ${JSON.stringify({ provider: j.provider, model: j.model, reply: j.reply?.text ?? j.result?.reply, result: j.result, usage: j.usage })}`);
+    } catch { /* 表示しない */ }
+  }
   res.writeHead(response.status, Object.fromEntries(response.headers.entries()));
-  res.end(Buffer.from(await response.arrayBuffer()));
+  res.end(out);
 }).listen(port, listen.host, () => {
   console.log(`[dev-server] listening on http://${listen.host}:${port} (stub=${useStub}${listen.lan ? ", lan=true" : ""})`);
 });
