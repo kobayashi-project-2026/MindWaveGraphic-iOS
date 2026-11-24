@@ -13,6 +13,9 @@
 // - 測定前の会話（STEP 0〜6）で分かったことと、この画面で本人が話したこと（端末内のキーワード抽出）を
 //   learned にまとめ、外部AIへの補足（context.check_in。列挙値のみ）と改善方法の推薦に使う（2026-11-17）
 // - 直前の発言の訂正（入力欄へ戻す）・取り消し（一つ前へ戻る）ができる
+// - 2026-11-24: AI の返答は構造化されたもの（返答・本人の発言から分かったこと・勧める方法・操作の提案・安全）。
+//   アプリで検証してから使い、操作は利用者がボタンを押したときだけ行う。緊張の強さ（1223 の Q0）は AI から決めない。
+//   外部へ送る文章は健康の数値・連絡先を伏せる（OutboundTextGuard）。深刻な症状の言葉は外部へ送らず端末内で相談先を案内する
 
 import Foundation
 import Combine
@@ -44,6 +47,18 @@ final class ChatViewModel: ObservableObject {
         let origin: Origin
         var status: Status
         var truncated: Bool = false
+        /// AI（またはスタブ）の返答に付いた操作の提案（アプリで検証済み）
+        var proposal: ChatAIProposal? = nil
+    }
+
+    /// おすすめの出どころ（画面で区別して表示する）
+    enum RecommendationSource: Equatable {
+        /// 外部 AI（もこりん）の提案
+        case ai
+        /// 開発用スタブの提案（実際の AI ではない）
+        case stub
+        /// 端末内の決まった規則（MokorinMethodAdvisor）
+        case rules
     }
 
     /// 外部AIを使えない理由
@@ -68,6 +83,8 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var conversationId = UUID()
     /// 会話から分かったこと（測定前の会話 ＋ この画面で本人が話したこと）。メモリのみ。保存しない
     @Published private(set) var learned = MokorinCheckIn()
+    /// AI が利用者の各発言から読み取った内容（発言の ID ごと。取り消すと一緒に消える）
+    private var aiExtractions: [UUID: ContextAssistCheckInResultDTO] = [:]
 
     private let consentStore: ChatTextConsentStore
     private let configurationProvider: () -> RemoteInsightConfiguration?
@@ -129,10 +146,32 @@ final class ChatViewModel: ObservableObject {
         return messages.last(where: { $0.role == .user && $0.origin == .user })
     }
 
-    /// 会話から分かったことに基づく改善方法の推薦（最大 2 つ）。分かっていることがなければ空
+    /// 直近の AI の返答の提案（なければ nil）
+    var latestProposal: ChatAIProposal? {
+        messages.last(where: { $0.role == .assistant })?.proposal
+    }
+
+    /// 深刻な症状の可能性があるとき（相談先の案内を表示し、方法を出さない）
+    var needsHelpGuidance: Bool { latestProposal?.seekHelp == true }
+
+    /// おすすめの出どころ
+    var recommendationSource: RecommendationSource {
+        guard let last = messages.last(where: { $0.role == .assistant }), last.proposal?.methods.isEmpty == false else { return .rules }
+        if case .stub = last.origin { return .stub }
+        return .ai
+    }
+
+    /// 改善方法の推薦（最大 2 つ）。直近の AI の返答が方法を勧めていればそれを、なければ端末内の規則で選ぶ
     var recommendations: [MethodRecommendation] {
-        guard ChatCheckInSummary.hasAnyInfo(learned) else { return [] }
-        return MokorinMethodAdvisor.recommend(learned)
+        if needsHelpGuidance { return [] }
+        let rules = ChatCheckInSummary.hasAnyInfo(learned) ? MokorinMethodAdvisor.recommend(learned) : []
+        if let ai = latestProposal?.methods, !ai.isEmpty {
+            return ai.map { m in
+                rules.first(where: { $0.method == m })
+                    ?? MethodRecommendation(method: m, reason: "もこりんとの会話から選んだ方法だよ", suggestedSeconds: 180)
+            }
+        }
+        return rules
     }
 
     /// 入力欄の上に出す「話しかけの例」（タップするとそのまま送る）
@@ -179,6 +218,17 @@ final class ChatViewModel: ObservableObject {
     private func perform(_ rawText: String) async {
         let text = String(rawText.prefix(ChatLimits.maxUserChars))
         lastFailureMessage = nil
+        // 深刻な症状の言葉は外部AIへ送らず、端末内で相談先を案内する（会話の履歴にも外部AIへ送る発言として残さない）
+        if MokorinAdviceEngine.mentionsSeriousSymptom(text) {
+            let help = ChatAIProposal(methods: [], action: .none, seekHelp: true, emotion: .sad, motion: .nod)
+            messages.append(Message(id: UUID(), role: .user, text: text, origin: .local(reason: "safety"), status: .sent))
+            messages.append(Message(id: UUID(), role: .assistant, text: MokorinAdviceEngine.seekHelpMessage,
+                                    origin: .local(reason: "体のつらさの言葉があったため、外部AIへ送らず端末内で案内しています。"),
+                                    status: .sent, proposal: help))
+            isSending = false
+            MindWaveDebugLogger.log(.insight, "chat safety local guidance (not sent)")
+            return
+        }
         let userMessage = Message(id: UUID(), role: .user, text: text, origin: .user, status: .sending)
         messages.append(userMessage)
         recomputeLearned()
@@ -214,6 +264,7 @@ final class ChatViewModel: ObservableObject {
     @discardableResult
     func undoLastExchange() -> String? {
         guard let target = lastUserMessage, let i = messages.firstIndex(where: { $0.id == target.id }) else { return nil }
+        for m in messages[i...] { aiExtractions[m.id] = nil }
         messages.removeSubrange(i...)
         lastFailureMessage = nil
         recomputeLearned()
@@ -230,6 +281,7 @@ final class ChatViewModel: ObservableObject {
     /// 会話を消去し、新しい会話として始める
     func reset() {
         messages = []
+        aiExtractions = [:]
         draft = ""
         lastFailureMessage = nil
         isSending = false
@@ -256,6 +308,11 @@ final class ChatViewModel: ObservableObject {
         let now = Date()
         for m in messages where m.role == .user && m.origin == .user {
             var e = CheckInExtractor.extract(m.text, asked: nil)
+            // AI が読み取った内容（列挙値のみ・アプリの型で検証）を優先し、端末内の抽出で補う
+            if let ai = aiExtractions[m.id] {
+                e = ai.merged(over: e)
+                e.tentative = []
+            }
             e.tension = nil
             e.declined = []
             if c.isKnown(.sleep) || e.tentative.contains(.sleep) { e.sleep = nil }
@@ -288,9 +345,11 @@ final class ChatViewModel: ObservableObject {
 
         // 外部AIへ送る履歴: この発言までの利用者の発言と外部AIの返答（端末内アドバイスは除く）
         guard let upTo = messages.firstIndex(where: { $0.id == userMessageID }) else { isSending = false; return }
+        // 利用者の発言は健康の数値・連絡先を伏せてから送る（画面の表示は変えない。サーバーでも再度伏せる）
         let history: [ChatMessageDTO] = messages[...upTo].compactMap { m in
             switch m.origin {
-            case .user, .openAI, .stub: return ChatMessageDTO(role: m.role, content: m.text)
+            case .user: return ChatMessageDTO(role: m.role, content: OutboundTextGuard.redact(m.text).text)
+            case .openAI, .stub: return ChatMessageDTO(role: m.role, content: m.text)
             case .local: return nil
             }
         }
@@ -311,8 +370,14 @@ final class ChatViewModel: ObservableObject {
             guard conversation == conversationId, messages.contains(where: { $0.id == userMessageID }) else { return }
             setStatus(.sent, for: userMessageID)
             let origin: Origin = response.isStub ? .stub(model: response.model) : .openAI(model: response.model)
+            if var ai = response.result?.checkIn {
+                ai.tensionLevel = nil   // 緊張の強さは本人の 3 択だけ（1223 の計算式の基準を AI に決めさせない）
+                aiExtractions[userMessageID] = ai
+            }
             insert(Message(id: UUID(), role: .assistant, text: response.reply.text, origin: origin, status: .sent,
-                           truncated: response.reply.truncated), after: userMessageID)
+                           truncated: response.reply.truncated,
+                           proposal: response.result.map { ChatAIProposal.validated($0) }), after: userMessageID)
+            recomputeLearned()
             MindWaveDebugLogger.log(.insight, "chat reply provider=\(response.provider) model=\(response.model) latencyMs=\(Int(Date().timeIntervalSince(started) * 1000)) outputTokens=\(response.usage?.outputTokens ?? -1)")
         } catch {
             guard conversation == conversationId, messages.contains(where: { $0.id == userMessageID }) else { return }

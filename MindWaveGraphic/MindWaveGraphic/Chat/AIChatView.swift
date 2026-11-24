@@ -9,8 +9,12 @@ import SwiftUI
 
 struct AIChatView: View {
     @ObservedObject var chat: ChatViewModel
-    /// 改善方法の画面を開く（推薦のカードから。nil のときはボタンを出さない）
-    var onOpenImprovement: (() -> Void)? = nil
+    /// 改善方法の画面を開く（推薦のカードから。選んだ方法を渡す。nil のときはボタンを出さない）
+    var onOpenImprovement: ((ImprovementMethod?) -> Void)? = nil
+    /// 状況確認を開く（AI の提案 open_checkin。利用者がボタンを押したときだけ）
+    var onOpenCheckin: (() -> Void)? = nil
+    /// ホームへ（AI の提案 go_measure。計測の開始はホームで本人が行う）
+    var onGoMeasure: (() -> Void)? = nil
     let onClose: () -> Void
 
     @State private var isResetConfirmationPresented = false
@@ -143,10 +147,13 @@ struct AIChatView: View {
                 return
             }
             if last.role == .assistant, count > 0 {
-                if chat.lastFailureMessage == nil {
-                    mokorinPose = mokorinPose.with(.happy, .jump)
-                } else {
+                if chat.lastFailureMessage != nil {
                     mokorinPose = mokorinPose.with(.sad, .nod)
+                } else if let p = last.proposal {
+                    // AI が選んだ表情・動作（アプリで検証済みの値だけ）
+                    mokorinPose = mokorinPose.with(p.emotion, p.motion)
+                } else {
+                    mokorinPose = mokorinPose.with(.happy, .jump)
                 }
                 // 声で話したあとは返答も読み上げる（画面右上で切り替え）
                 voice.speakReply(last.text)
@@ -402,8 +409,13 @@ struct AIChatView: View {
                     }
                     if chat.isSending { typingIndicator }
                     if let failure = chat.lastFailureMessage, !chat.isSending { failureRow(failure) }
-                    if !chat.messages.isEmpty, !chat.isSending, let top = chat.recommendations.first {
+                    if !chat.isSending, chat.needsHelpGuidance {
+                        helpCard
+                    } else if !chat.messages.isEmpty, !chat.isSending, let top = chat.recommendations.first {
                         recommendationCard(top, others: Array(chat.recommendations.dropFirst()))
+                    }
+                    if !chat.isSending, let action = chat.latestProposal?.action, action != .none, action != .openImprovement {
+                        proposalButton(action)
                     }
                     Text("AIの回答は医療的な診断ではありません。体調が心配なときは医師などの専門家に相談してください。")
                         .font(.system(size: 9))
@@ -474,7 +486,7 @@ struct AIChatView: View {
             if let onOpenImprovement {
                 Button {
                     voice.cancelAll()
-                    onOpenImprovement()
+                    onOpenImprovement(top.method)
                 } label: {
                     Label("改善方法を見る", systemImage: "arrow.right.circle.fill")
                         .font(.system(size: 14, weight: .semibold))
@@ -484,7 +496,13 @@ struct AIChatView: View {
                 .tint(MindWaveCyberTheme.cyan)
                 .accessibilityIdentifier("chat_open_improvement")
             }
-            Text("会話の内容から端末内の決まった規則で選んでいます（AIの判断ではありません）。ほかの方法も自由に選べます。")
+            Text({
+                switch chat.recommendationSource {
+                case .ai: return "もこりん（外部AI）の提案です。始めるかどうか・どの方法にするかは、あなたが選びます。"
+                case .stub: return "開発用スタブの提案です（実際のAIではありません）。ほかの方法も自由に選べます。"
+                case .rules: return "会話の内容から端末内の決まった規則で選んでいます（AIの判断ではありません）。ほかの方法も自由に選べます。"
+                }
+            }())
                 .font(.system(size: 9))
                 .foregroundStyle(MindWaveCyberTheme.textTertiary)
                 .fixedSize(horizontal: false, vertical: true)
@@ -495,6 +513,49 @@ struct AIChatView: View {
         .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(MindWaveCyberTheme.cyan.opacity(0.45)))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("chat_recommendation_card")
+    }
+
+    /// 深刻な症状の可能性があるとき（方法は出さない）
+    private var helpCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("無理をしないでね", systemImage: "cross.case")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(MindWaveCyberTheme.orange)
+            Text("体のつらさが強いときは、近くの人や医療機関に相談してね。急に具合が悪くなったときは、迷わず救急（119）を呼んでね。")
+                .font(.system(size: 12))
+                .foregroundStyle(MindWaveCyberTheme.textSecondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(Color(red: 0.18, green: 0.07, blue: 0.05).opacity(0.85)))
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("chat_help_card")
+    }
+
+    /// AI の操作の提案（押したときだけ画面を開く。測定・改善の開始は開いた画面で本人が行う）
+    @ViewBuilder
+    private func proposalButton(_ action: ChatAIProposal.Action) -> some View {
+        let item: (title: String, icon: String, run: (() -> Void)?)? = {
+            switch action {
+            case .openCheckin: return ("状況確認で今の様子を答える", "list.bullet.clipboard", onOpenCheckin)
+            case .goMeasure: return ("ホームで計測の準備をする", "waveform.path.ecg", onGoMeasure)
+            case .none, .openImprovement: return nil
+            }
+        }()
+        if let item, let run = item.run {
+            Button {
+                voice.cancelAll()
+                run()
+            } label: {
+                Label(item.title, systemImage: item.icon)
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.bordered)
+            .tint(MindWaveCyberTheme.cyan)
+            .accessibilityIdentifier("chat_proposal_\(action.rawValue)")
+        }
     }
 
     private func scrollToBottom(_ proxy: ScrollViewProxy) {

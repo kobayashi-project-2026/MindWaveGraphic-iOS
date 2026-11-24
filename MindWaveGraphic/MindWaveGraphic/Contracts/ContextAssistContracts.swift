@@ -13,6 +13,8 @@ import Foundation
 /// 会話の段階（アプリ側の進行）
 nonisolated enum ContextAssistStepCode: String, Codable, Equatable, Sendable {
     case tension, scene, condition, review
+    /// 1033 の状況確認画面（質問はアプリが固定で表示し、AI は自由入力の理解と返答だけ。2026-11-24）
+    case checkin
 }
 
 /// 利用者の主観的な緊張（自己申告）。心拍・HRV から計算する緊張スコアとは別物で、

@@ -118,10 +118,29 @@ export function stubContextResult(body: Record<string, unknown>): Record<string,
   };
 }
 
-/** 会話の要求か（単発インサイトは json_schema を指定している） */
+/** 会話の要求か（2026-11-24 から構造化された返答 mokorin_chat） */
 function isChatRequest(body: Record<string, unknown>): boolean {
-  const text = body.text as { format?: { type?: string } } | undefined;
-  return text?.format?.type !== "json_schema";
+  const text = body.text as { format?: { name?: string } } | undefined;
+  return text?.format?.name === "mokorin_chat";
+}
+
+/** 会話の構造化された返答（キーワードによる機械的なもの。AI の判断ではない） */
+export function stubChatStructured(body: Record<string, unknown>, reply = stubChatReply(body)): Record<string, unknown> {
+  const input = Array.isArray(body.input) ? (body.input as Array<{ role?: string; content?: unknown }>) : [];
+  const last = ([...input].reverse().find((m) => m.role === "user" && typeof m.content === "string")?.content as string) ?? "";
+  const ctx = stubContextResult(body) as { check_in: Record<string, unknown> };
+  const serious = /(胸が痛|息苦し|気を失|死にたい)/.test(last);
+  const methods = serious ? [] : /パズル|気分転換/.test(last) ? ["slide_puzzle"] : /肩|こわば|力が入/.test(last) ? ["hand_acupressure"]
+    : /息苦|呼吸が浅/.test(last) ? ["breathing214"] : /緊張|落ち着|不安/.test(last) ? ["breathing478"] : [];
+  return {
+    reply,
+    check_in: { ...ctx.check_in, tension_level: null },
+    suggested_methods: methods,
+    proposal: serious ? "none" : methods.length > 0 ? "open_improvement" : /測りたい|計測/.test(last) ? "go_measure" : "none",
+    safety: serious ? "seek_help" : "none",
+    emotion: serious ? "sad" : "calm",
+    action: "nod",
+  };
 }
 
 /** 受け取った会話履歴から機械的な返答を作る（AI の生成ではない） */
@@ -210,12 +229,12 @@ export function createStubFetch(mode: StubMode = "ok", calls: StubCall[] = []): 
         return Response.json(responsesApiBody(JSON.stringify({ ...stubContextResult(body), scene_candidate: "office_party" })));
       case "prohibited":
         return Response.json(responsesApiBody(chat
-          ? `${STUB_CHAT_PREFIX}あなたは不安障害と診断します。`
+          ? JSON.stringify(stubChatStructured(body, `${STUB_CHAT_PREFIX}あなたは不安障害と診断します。`))
           : JSON.stringify({ ...STUB_INSIGHT, analysis: "自律神経が整いました。" })));
       case "ok":
       default:
         if (context) return Response.json(responsesApiBody(JSON.stringify(stubContextResult(body))));
-        return Response.json(responsesApiBody(chat ? stubChatReply(body) : JSON.stringify(STUB_INSIGHT)));
+        return Response.json(responsesApiBody(chat ? JSON.stringify(stubChatStructured(body)) : JSON.stringify(STUB_INSIGHT)));
     }
   }) as typeof fetch;
 }

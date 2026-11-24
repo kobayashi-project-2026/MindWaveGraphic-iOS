@@ -270,9 +270,18 @@ nonisolated struct CheckInQuestionnaire: Equatable, Sendable {
 
     // MARK: - 自由入力・音声
 
+    /// 外部 AI に送ってよい発言か（深刻な症状の言葉・STEP 3.5 の質問中は端末内だけで扱う）
+    func canAskAI(about raw: String) -> Bool {
+        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !text.isEmpty && !safetyStop && current != nil && current?.slot != .tension
+            && !MokorinAdviceEngine.mentionsSeriousSymptom(text)
+    }
+
     /// 自由入力・音声の発言を読み取る。返り値はもこりんの言葉。
-    /// 今の質問の答えが含まれていれば記録して次の質問へ進む（advance 済み）
-    mutating func consult(_ raw: String, now: Date = Date()) -> (reply: String, answeredCurrent: Bool) {
+    /// 今の質問の答えが含まれていれば記録して次の質問へ進む（advance 済み）。
+    /// ai: 外部 AI が同じ発言から読み取った内容と返答（アプリの型で検証してから使う。緊張の強さは使わない）
+    mutating func consult(_ raw: String, ai: (checkIn: ContextAssistCheckInResultDTO?, reply: String)? = nil,
+                          now: Date = Date()) -> (reply: String, answeredCurrent: Bool) {
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return ("", false) }
         freeTexts.append(text)
@@ -296,13 +305,20 @@ nonisolated struct CheckInQuestionnaire: Equatable, Sendable {
             return ("下の3つから、いちばん近いものを選んでね。答えたくないときは「この質問はとばす」でも大丈夫だよ。", false)
         }
         var e = CheckInExtractor.extract(text, asked: asked)
-        e.tension = nil  // 旧 0〜100 の数値は記録しない（1223 の STEP 3.5 と混ぜない）
+        if let aiCheckIn = ai?.checkIn {
+            // AI の読み取り（列挙値のみ）を優先し、端末内の抽出で補う
+            e = aiCheckIn.merged(over: e)
+            e.tentative = []
+        }
+        e.tension = nil  // 旧 0〜100 の数値・AI の推定は記録しない（1223 の STEP 3.5 の 3 択だけを使う）
         if e.situationNote != nil { checkIn.situationNote = e.situationNote }
         let changed = checkIn.apply(e, source: .user, at: now)
+        let aiReply = ai?.reply.trimmingCharacters(in: .whitespacesAndNewlines)
         if let asked, changed.contains(asked) {
             advance()
-            return ("「\(Self.short(text))」なんだね。教えてくれてありがとう！", true)
+            return ((aiReply?.isEmpty == false ? aiReply! : "「\(Self.short(text))」なんだね。教えてくれてありがとう！"), true)
         }
+        if let aiReply, !aiReply.isEmpty { return (aiReply, false) }
         if !changed.isEmpty {
             // ほかの質問の答え（訂正を含む）。後でその質問は聞き直さない
             return ("「\(Self.short(text))」なんだね。覚えておくね！", false)

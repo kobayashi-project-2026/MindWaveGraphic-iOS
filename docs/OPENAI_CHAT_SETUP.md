@@ -1,6 +1,6 @@
 # AI 相談（OpenAI 複数往復会話）のセットアップ
 
-構成は docs/OPENAI_CHAT_ARCHITECTURE.md、テスト結果は docs/OPENAI_CHAT_TEST_REPORT.md。
+構成は docs/OPENAI_CHAT_ARCHITECTURE.md、テスト結果は docs/OPENAI_CHAT_TEST_REPORT.md。**2026-11-24 の構造化された返答・状況確認画面の AI 接続・現在のキーの状態は docs/AI_CONNECTION_REPORT.md。**
 **APIキーの値は、このドキュメント・ソースコード・Git・チャット・スクリーンショットに書かないこと。**
 
 ---

@@ -340,6 +340,7 @@ export function createHandler(deps: HandlerDeps = {}) {
         model: result.model,
         generated_at: now().toISOString(),
         reply: { text: result.text, truncated: result.truncated },
+        result: result.result,
         usage: result.usage,
       };
       // 利用量の監視用ログ（会話本文は出さない）
@@ -348,6 +349,10 @@ export function createHandler(deps: HandlerDeps = {}) {
         provider: providerName,
         messages: req.messages.length,
         truncated: result.truncated,
+        // 返答の分類だけを記録（本文・抽出した内容は記録しない）
+        suggested_methods: result.result.suggested_methods.length,
+        proposal: result.result.proposal,
+        safety: result.result.safety,
         input_tokens: result.usage?.input_tokens ?? null,
         output_tokens: result.usage?.output_tokens ?? null,
         reasoning_tokens: result.usage?.reasoning_tokens ?? null,

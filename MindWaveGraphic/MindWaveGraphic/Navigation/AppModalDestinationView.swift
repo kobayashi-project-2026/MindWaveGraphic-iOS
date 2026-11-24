@@ -25,7 +25,10 @@ struct AppModalDestinationView: View {
             SettingsView()
 
         case .aiChat:
-            AIChatView(chat: chatViewModel, onOpenImprovement: openImprovementFromChat) { navManager.dismissModal() }
+            AIChatView(chat: chatViewModel,
+                       onOpenImprovement: openImprovementFromChat,
+                       onOpenCheckin: { navManager.navigate(to: .dialogue) },
+                       onGoMeasure: { navManager.dismissModal(); navManager.select(.home) }) { navManager.dismissModal() }
                 .onAppear { connectChatContext() }
                 #if DEBUG
                 .task { await runChatDebugHooks() }
@@ -99,7 +102,8 @@ extension AppModalDestinationView {
     }
 
     /// AI相談の推薦から改善方法の画面へ。この画面で分かったことを会話の記録に加えて、推薦をそろえる
-    private func openImprovementFromChat() {
+    private func openImprovementFromChat(_ method: ImprovementMethod?) {
+        flowState.preferredImprovementMethod = method
         let recent = flowState.mokorinMemory.flatMap { Date().timeIntervalSince($0.capturedAt) <= 6 * 3600 ? $0 : nil }
         if let memory = chatViewModel.memoryForImprovement(base: recent, context: flowState.measurementContext) {
             flowState.mokorinMemory = memory
@@ -123,7 +127,7 @@ extension AppModalDestinationView {
         }
         if env["MW_CHAT_AUTO_OPEN_IMPROVEMENT"] == "1", !chatViewModel.recommendations.isEmpty {
             try? await Task.sleep(for: .seconds(5))
-            openImprovementFromChat()
+            openImprovementFromChat(chatViewModel.recommendations.first?.method)
         }
     }
     #endif

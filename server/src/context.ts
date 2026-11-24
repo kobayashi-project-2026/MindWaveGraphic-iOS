@@ -13,15 +13,17 @@ import { CHECKIN_INSTRUCTIONS, CHECKIN_JSON_SCHEMA, buildCheckInNote, normalizeC
 import { SCHEMA_VERSION, type Validation } from "./contract.ts";
 import { CHAT_SCENES, extractUsage, type ChatUsage } from "./chat.ts";
 import { UpstreamError, upstreamErrorFromResponse } from "./openai.ts";
+import { redactOutboundText } from "./privacy.ts";
 
 export const CONTEXT_SCENES = CHAT_SCENES;
 export const BODY_CONDITIONS = ["running", "stairs", "smoking", "caffeine", "sleep_lack", "after_meal", "none"] as const;
-export const CONTEXT_STEPS = ["tension", "scene", "condition", "review"] as const;
+/** checkin = 1033 の状況確認画面（質問・選択肢はアプリが固定で表示し、AI は自由入力の理解と返答だけを行う。2026-11-24 追加） */
+export const CONTEXT_STEPS = ["tension", "scene", "condition", "review", "checkin"] as const;
 /** 利用者の主観的な緊張（自己申告）。心拍・HRV から計算する緊張スコアとは別物で、計算には使わない */
 export const SUBJECTIVE_TENSIONS = ["calm", "slight", "high"] as const;
 /** もこりんの表情・動作（友達の原本 app.py / script.js と同じ許可値。third_party/mokorin_friend_source） */
-export const MOKORIN_EMOTIONS = ["happy", "calm", "sad", "sleepy"] as const;
-export const MOKORIN_ACTIONS = ["wave", "jump", "nod"] as const;
+export { MOKORIN_EMOTIONS, MOKORIN_ACTIONS } from "./mokorin-shared.ts";
+import { MOKORIN_EMOTIONS, MOKORIN_ACTIONS } from "./mokorin-shared.ts";
 /** 利用者の発言の意図（会話の進め方の補助。測定の判断には使わない）
  *  answer=質問への答え / question=もこりんへの質問・雑談 / decline_measurement=今は測定したくない / ready=測定を始めたい */
 export const USER_INTENTS = ["answer", "question", "decline_measurement", "ready"] as const;
@@ -181,6 +183,11 @@ export const CONTEXT_INSTRUCTIONS = [
   "- 深刻な体の症状（胸の痛み・息苦しさなど）を話されたら、無理をせず近くの人や医療機関に相談するよう短く伝える。診断はしない。",
   "- 長い説明を求められたときだけ詳しく話す（それでも160文字以内）。",
   CHECKIN_INSTRUCTIONS,
+  "step が checkin のとき（アプリの状況確認画面。2026-11-24）:",
+  "- 質問と選択肢はアプリが順番に表示している。今尋ねている項目（next_slot）に利用者の発言が答えていれば、その答えを check_in に入れ、reply は短い受け止め（1〜2 文・60 文字程度）だけにして、次の質問はしない（アプリが次の質問を出す）。",
+  "- 答えていない・雑談や質問だったときは、短く答えてから、今尋ねている項目にやさしく話を戻す（質問は 1 つだけ）。",
+  "- tension_level と tension_candidate は常に null。緊張の強さは本人がアプリの 3 択で答える（会話の言葉から決めない）。",
+  "- 本人がはっきり言った内容だけを入れる。言っていない項目を回答済みにしない。",
 ].join("\n");
 
 /** OpenAI Structured Outputs（strict）に渡す JSON Schema */
@@ -217,7 +224,8 @@ export function buildContextResponsesRequest(
   cfg: { model: string; maxOutputTokens: number; reasoningEffort?: string },
 ): Record<string, unknown> {
   const input: Array<{ role: string; content: string }> = [{ role: "developer", content: buildCurrentNote(req) }];
-  for (const m of req.messages) input.push({ role: m.role, content: m.content });
+  // 利用者の発言は、健康の数値・連絡先を伏せてから送る（アプリでも伏せている。多重の防御）
+  for (const m of req.messages) input.push({ role: m.role, content: m.role === "user" ? redactOutboundText(m.content).text : m.content });
   const body: Record<string, unknown> = {
     model: cfg.model,
     instructions: CONTEXT_INSTRUCTIONS,
@@ -338,6 +346,11 @@ export async function generateContextAssist(
   }
   const validated = validateContextResult(parsed);
   if (!validated.ok) throw new UpstreamError("invalid_upstream_response", validated.message);
+  if (req.step === "checkin") {
+    // 緊張の強さは本人の 3 択だけ（1223 の急性緊張スコアの基準 Q0 を AI に決めさせない）
+    validated.value.check_in.tension_level = null;
+    validated.value.tension_candidate = null;
+  }
   return {
     result: validated.value,
     model: typeof json.model === "string" ? json.model : cfg.model,

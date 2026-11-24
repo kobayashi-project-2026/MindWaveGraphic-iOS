@@ -11,6 +11,8 @@
 // ・ne241223-rgb（e60c8d4）の STEP 3.5「今、どのくらい緊張やストレスを感じている？」を、気持ちの質問の直後に表示する。
 //   3 択の値（Q0）がホームの「計測開始」で急性緊張スコアの基準になる
 // ・自由入力・音声は端末内で読み取り、答えが分かった質問は聞き直さない。深刻な症状の言葉では相談を案内する（外部へ送らない）
+// ・2026-11-24: 外部AIへの文章送信に同意していてサーバーが設定済みなら、自由入力を AI（/v1/context-assist step=checkin）で理解する。
+//   STEP 3.5 の質問中・深刻な症状の言葉は送らない。失敗したら端末内で応答し、返答の出どころ（AI / スタブ / 端末内）を表示する
 
 import SwiftUI
 
@@ -49,6 +51,14 @@ struct ContextCalibrationView: View {
     @State private var consultResponse: String? = nil
     @StateObject private var voice = MokorinVoiceController()
     @FocusState private var isConsultFocused: Bool
+    /// 自由入力の AI（同意・サーバー設定があるときだけ使う）
+    @State private var aiService = CheckInAIService()
+    /// AI の返答を待っている
+    @State private var isThinking = false
+    /// 直近の自由入力への返答の出どころ（AI / スタブ / 端末内）と、端末内になった理由
+    @State private var consultOrigin: CheckInAIService.Origin? = nil
+    /// 自由入力で今の質問に答えて次の質問へ進んだとき、もこりんの返答を少しのあいだ残す
+    @State private var keepConsultOnAdvance = false
 
     init(flowState: AppFlowState, onComplete: (() -> Void)? = nil) {
         self.flowState = flowState
@@ -73,6 +83,9 @@ struct ContextCalibrationView: View {
         }
         if let problem = voice.problem {
             return problem
+        }
+        if isThinking {
+            return "うんうん、考えているよ…"
         }
         if let consultResponse {
             return consultResponse
@@ -135,7 +148,7 @@ struct ContextCalibrationView: View {
                         .padding(.bottom, 12)
                     }
                     .onChange(of: questionnaire.index) { _, _ in
-                        consultResponse = nil
+                        if keepConsultOnAdvance { keepConsultOnAdvance = false } else { consultResponse = nil }
                         updateMascotPose()
                         withAnimation(.easeInOut) {
                             proxy.scrollTo("top", anchor: .top)
@@ -154,6 +167,11 @@ struct ContextCalibrationView: View {
             if let raw = ProcessInfo.processInfo.environment["MW_CHECKIN_START"], let slot = CheckInSlot(rawValue: raw),
                questionnaire.index == 0 {
                 questionnaire.debugAnswerFirstOptions(until: slot)
+            }
+            // シミュレーター検証用: MW_CHECKIN_SAY="文" で自由入力を 1 回送る（MW_CHAT_TEST_CONSENT=1 で外部AIへの送信に同意した状態にする）
+            if ProcessInfo.processInfo.environment["MW_CHAT_TEST_CONSENT"] == "1" { ChatTextConsentStore().setConsented(true) }
+            if let say = ProcessInfo.processInfo.environment["MW_CHECKIN_SAY"], !say.isEmpty, consultResponse == nil {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2) { processConsultation(say) }
             }
             #endif
             voice.onUtterance = { spokenText in
@@ -285,6 +303,13 @@ struct ContextCalibrationView: View {
                         .padding(.horizontal, 8)
                         .padding(.vertical, 2)
                         .background(Capsule().fill(Color.cyan.opacity(0.18)))
+
+                    if let origin = consultOrigin, consultResponse != nil {
+                        Text(origin.label)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .accessibilityIdentifier("checkin_reply_origin")
+                    }
 
                     Spacer()
 
@@ -428,7 +453,7 @@ struct ContextCalibrationView: View {
 
     /// 選択肢をタップした瞬間にリアクションを表示し、1.6秒後に自動で次の設問（または次のSTEP）へ進む
     private func selectOptionAndAutoAdvance(_ index: Int) {
-        guard current != nil else { return }
+        guard current != nil, !isThinking else { return }
 
         autoAdvanceTask?.cancel()
         consultResponse = nil
@@ -557,7 +582,7 @@ struct ContextCalibrationView: View {
                         : .cyan
                     )
             }
-            .disabled(consultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(consultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isThinking)
             .accessibilityLabel("送る")
         }
         .padding(.horizontal, 16)
@@ -573,16 +598,44 @@ struct ContextCalibrationView: View {
         processConsultation(trimmed)
     }
 
-    /// 自由入力・音声: 端末内で読み取り、今の質問の答えなら次へ進む（外部 AI へは送らない）
+    /// 自由入力・音声: 外部 AI（同意・設定があるとき）または端末内で読み取り、今の質問の答えなら次へ進む
     private func processConsultation(_ text: String) {
+        guard !isThinking else { return }
         autoAdvanceTask?.cancel()
         selectedAnswer = nil
-        let result = questionnaire.consult(text)
+        consultResponse = nil
+        if questionnaire.canAskAI(about: text), aiService.unavailableReason == nil {
+            isThinking = true
+            mascotPose = mascotPose.with(.calm, .nod)
+            let snapshot = questionnaire
+            let context = flowState.measurementContext
+            Task { @MainActor in
+                let (outcome, fallbackReason) = await aiService.ask(text, questionnaire: snapshot, context: context)
+                isThinking = false
+                if let outcome {
+                    applyConsultation(text, ai: outcome)
+                } else {
+                    applyConsultation(text, ai: nil, localReason: fallbackReason)
+                }
+            }
+        } else {
+            applyConsultation(text, ai: nil, localReason: aiService.unavailableReason)
+        }
+    }
+
+    private func applyConsultation(_ text: String, ai: CheckInAIService.Outcome?, localReason: String? = nil) {
+        let before = questionnaire.index
+        keepConsultOnAdvance = true
+        let result = questionnaire.consult(text, ai: ai.map { ($0.checkIn, $0.reply) })
+        if questionnaire.index == before { keepConsultOnAdvance = false }
         guard !result.reply.isEmpty else { return }
         saveContextToFlowState()
+        consultOrigin = ai?.origin ?? .local(reason: localReason ?? "端末内で応答しています")
 
         if questionnaire.safetyStop {
             mascotPose = mascotPose.with(.sad, .nod)
+        } else if let ai {
+            mascotPose = mascotPose.with(ai.emotion, ai.action)
         } else if text.contains("眠") || text.contains("寝") || text.contains("疲") || text.contains("だる") {
             mascotPose = mascotPose.with(.sleepy, .nod)
         } else if text.contains("緊張") || text.contains("不安") || text.contains("怖") {
@@ -597,6 +650,13 @@ struct ContextCalibrationView: View {
             consultResponse = result.reply
         }
         voice.speakReply(result.reply)
+        if result.answeredCurrent {
+            // 答えを受け止めたあと、次の質問を表示する
+            let shown = result.reply
+            DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) {
+                if consultResponse == shown { withAnimation(.easeInOut) { consultResponse = nil } }
+            }
+        }
         if questionnaire.isFinished && !questionnaire.safetyStop {
             autoAdvanceTask = Task {
                 try? await Task.sleep(for: .seconds(1.8))

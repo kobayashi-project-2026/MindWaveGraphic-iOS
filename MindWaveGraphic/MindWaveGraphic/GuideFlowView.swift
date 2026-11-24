@@ -1012,6 +1012,7 @@ struct GuideFlowView: View {
                     didPreselectCategory = true
                     selectedCategory = recommendedCategory
                 }
+                applyPreferredMethod()
                 if let d = recommendedDuration?.seconds, sessionElapsed == sessionDurationSeconds {
                     sessionDurationSeconds = d
                     sessionElapsed = d
@@ -1037,6 +1038,19 @@ struct GuideFlowView: View {
             }
             .sheet(isPresented: $showMokorinTalk) {
                 ContextCalibrationView(flowState: flowState) { showMokorinTalk = false }
+            }
+            .onChange(of: flowState.preferredImprovementMethod) { _, _ in applyPreferredMethod() }
+        }
+
+        /// AI 相談で利用者が選んだ方法を、選んだ状態にする（開始は本人が「開始」を押す。2026-11-24）
+        private func applyPreferredMethod() {
+            guard step == .exerciseSelection, let m = flowState.preferredImprovementMethod else { return }
+            flowState.preferredImprovementMethod = nil
+            if let ex = m.interactiveExercise {
+                selectedCategory = ex == .slidePuzzle ? .puzzle : .acupressure
+            } else if let ex = m.guideExercise {
+                selectedCategory = .breathing
+                selectedExercise = ex
             }
         }
         

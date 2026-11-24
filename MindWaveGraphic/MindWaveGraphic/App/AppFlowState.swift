@@ -54,6 +54,8 @@ final class AppFlowState: ObservableObject {
 
     /// 会話のあと「改善方法を見る」を選んだ（メイン画面で改善を開く）
     @Published var requestImprovement = false
+    /// AI 相談などで利用者が選んだ改善方法（改善の画面を開いたときに選んだ状態にする。使ったら消す。開始は本人が押す）
+    @Published var preferredImprovementMethod: ImprovementMethod? = nil
 
     // ── メモリ上の一時入力（永続化・ログ出力 禁止） ──
 

@@ -135,18 +135,71 @@ nonisolated struct ChatResponseDTO: Codable, Equatable, Sendable {
     var model: String
     var generatedAt: Date
     var reply: ChatReplyDTO
+    /// 構造化された返答（2026-11-24 追加。古いサーバーでは nil）
+    var result: ChatStructuredResultDTO? = nil
     var usage: ChatUsageDTO?
 
     enum CodingKeys: String, CodingKey {
         case schemaVersion  = "schema_version"
         case requestId      = "request_id"
         case conversationId = "conversation_id"
-        case provider, model, reply, usage
+        case provider, model, reply, usage, result
         case generatedAt    = "generated_at"
     }
 
     /// スタブ（実際の AI ではない）による返答か
     var isStub: Bool { provider != "openai" }
+}
+
+/// AI の構造化された返答（server/src/chat.ts の ChatStructuredResult）。値はアプリ側でも検証してから使う
+nonisolated struct ChatStructuredResultDTO: Codable, Equatable, Sendable {
+    var reply: String
+    var checkIn: ContextAssistCheckInResultDTO?
+    var suggestedMethods: [String]
+    var proposal: String
+    var safety: String
+    var emotion: String
+    var action: String
+
+    enum CodingKeys: String, CodingKey {
+        case reply, proposal, safety, emotion, action
+        case checkIn = "check_in", suggestedMethods = "suggested_methods"
+    }
+}
+
+/// AI からの操作の提案（アプリで検証済み）。どれも利用者がボタンを押したときだけ画面を開く（自動では実行しない）
+nonisolated struct ChatAIProposal: Equatable, Sendable {
+    enum Action: String, Equatable, Sendable {
+        case none
+        /// 改善方法の画面を開く（方法の開始は、その画面で本人が「開始」を押す）
+        case openImprovement = "open_improvement"
+        /// 状況確認を開く
+        case openCheckin = "open_checkin"
+        /// ホームへ（計測の開始は、ホームの「計測開始」と計測前の確認で本人が行う）
+        case goMeasure = "go_measure"
+    }
+    var methods: [ImprovementMethod]
+    var action: Action
+    /// 深刻な症状の可能性（相談先の案内を表示し、方法を出さない）
+    var seekHelp: Bool
+    var emotion: MokorinEmotion
+    var motion: MokorinAction
+
+    static let empty = ChatAIProposal(methods: [], action: .none, seekHelp: false, emotion: .calm, motion: .nod)
+
+    /// サーバーの値をアプリ側でも検証する（未知の値は使わない・方法は最大 2 つ・深刻な症状では提案を出さない）
+    static func validated(_ r: ChatStructuredResultDTO?) -> ChatAIProposal {
+        guard let r else { return .empty }
+        let seekHelp = r.safety == "seek_help"
+        var seen = Set<ImprovementMethod>()
+        let methods = r.suggestedMethods.compactMap(ImprovementMethod.init(rawValue:)).filter { seen.insert($0).inserted }
+        return ChatAIProposal(
+            methods: seekHelp ? [] : Array(methods.prefix(2)),
+            action: seekHelp ? .none : (Action(rawValue: r.proposal) ?? .none),
+            seekHelp: seekHelp,
+            emotion: MokorinEmotion(rawValue: r.emotion) ?? .calm,
+            motion: MokorinAction(rawValue: r.action) ?? .nod)
+    }
 }
 
 /// 上限（server/src/chat.ts の CHAT_DEFAULTS と同じ値）

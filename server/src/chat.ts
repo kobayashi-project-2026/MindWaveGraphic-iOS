@@ -8,7 +8,9 @@
 //
 // iOS 側の正本: MindWaveGraphic/MindWaveGraphic/Contracts/ChatContracts.swift
 
-import { validateCheckInRequest } from "./checkin.ts";
+import { CHECKIN_JSON_SCHEMA, normalizeCheckIn, validateCheckInRequest, type CheckInResult } from "./checkin.ts";
+import { MOKORIN_ACTIONS, MOKORIN_EMOTIONS } from "./mokorin-shared.ts";
+import { redactOutboundText } from "./privacy.ts";
 import { SCHEMA_VERSION, type Validation } from "./contract.ts";
 import { UpstreamError, upstreamErrorFromResponse } from "./openai.ts";
 
@@ -74,6 +76,28 @@ export interface ChatUsage {
   total_tokens: number;
 }
 
+/** アプリの改善方法（iOS ImprovementMethod の rawValue）。AI が勧めてよいのはこの中だけ */
+export const IMPROVEMENT_METHODS = [
+  "breathing478", "box", "breathing214", "muscle_relaxation", "stretch", "grounding", "short_break", "worry_sort",
+  "opening_practice", "strength_review", "answer_practice", "state_check", "talk_more", "rest", "slide_puzzle", "hand_acupressure",
+] as const;
+/** AI からアプリへの操作の提案。アプリが検証し、利用者がボタンを押したときだけ画面を開く（自動では実行しない）
+ *  none / open_improvement=改善方法を開く / open_checkin=状況確認を開く / go_measure=ホームで計測の準備をすすめる */
+export const CHAT_PROPOSALS = ["none", "open_improvement", "open_checkin", "go_measure"] as const;
+/** seek_help = 深刻な症状・危険の可能性。アプリは相談先の案内を表示し、改善の提案を出さない */
+export const CHAT_SAFETY = ["none", "seek_help"] as const;
+
+/** AI の構造化された返答（2026-11-24 追加。古いアプリは reply.text だけを使う） */
+export interface ChatStructuredResult {
+  reply: string;
+  check_in: CheckInResult;
+  suggested_methods: Array<(typeof IMPROVEMENT_METHODS)[number]>;
+  proposal: (typeof CHAT_PROPOSALS)[number];
+  safety: (typeof CHAT_SAFETY)[number];
+  emotion: (typeof MOKORIN_EMOTIONS)[number];
+  action: (typeof MOKORIN_ACTIONS)[number];
+}
+
 export interface ChatResponse {
   schema_version: number;
   request_id: string;
@@ -83,6 +107,8 @@ export interface ChatResponse {
   model: string;
   generated_at: string;
   reply: { text: string; truncated: boolean };
+  /** 構造化された返答（アプリが検証してから使う） */
+  result: ChatStructuredResult;
   usage: ChatUsage | null;
 }
 
@@ -181,23 +207,42 @@ const SCENE_LABELS: Record<(typeof CHAT_SCENES)[number], string> = {
   important: "大切な予定の前", work: "作業・集中", other: "その他",
 };
 
-/** モデルへの指示。医療的断定の禁止・危機時の対応・簡潔さを明示する */
+/** モデルへの指示（もこりんの人格・安全・構造化された返答）。2026-11-24 改訂 */
 export const CHAT_INSTRUCTIONS = [
-  "あなたは呼吸ガイドアプリ「Mind Wave Graphic」のセルフケア相談パートナーです。",
-  "利用者は緊張や不安を和らげたいと考えています。これまでの会話の流れを踏まえ、日本語で自然に答えてください。",
+  "あなたはアプリ「Mind Wave Graphic」のキャラクター「もこりん」です。利用者の今の状態を一緒に整理し、合ったセルフケアを選べるように支える相談相手です。",
+  "話し方: 親しみやすく自然な日本語（です・ます は使わず、やさしい話し言葉）。1 回の返答は 2〜4 文、150 文字程度まで。読み上げられるため、記号や箇条書きはできるだけ使わない。アプリはそのまま文字を表示するので、Markdown の記号（** や # など）は使わない。直前の返答と同じ書き出し・相づち・言い回しを繰り返さない。",
   "必ず守ること:",
-  "- 医療的な診断・病名の断定・治療や薬の指示はしない。体調や症状が心配な相談には、医師など専門家への相談を勧める。",
-  "- 自傷や命の危険を示す内容があれば、ためらわず身近な人や専門の相談窓口、緊急の場合は救急（119）へ連絡するよう優しく伝える。",
-  "- 呼吸法・準備の仕方・考え方の切り替えなど、すぐ試せる具体的なセルフケアを提案する。",
-  "- 入力にない事実や計測値を作らない。計測情報が渡されていない場合は、心拍などの数値に触れない。",
-  "- 敬体（です・ます）で、400文字程度までに簡潔にまとめる。箇条書きは必要なときだけ使う。",
-  "- アプリはそのまま文字を表示するため、Markdown の記号（** や # など）は使わない。箇条書きは「1.」「・」で書く。",
+  "- 心理状態を断定しない（「あなたは不安障害」「強いストレス状態です」などと言わない）。本人の言葉を受け止め、「〜みたいだね」「〜かもしれないね」と柔らかく言う。不安を煽らない。",
+  "- 医療的な診断・病名・薬や治療の指示はしない。体調が心配な相談は医師など専門家への相談をすすめる。",
+  "- 深刻な症状（胸の痛み・強い息苦しさ・失神・自傷や命の危険）を示す内容では、safety=seek_help にし、身近な人・医療機関・緊急時は救急（119）への相談を短くやさしく伝える。そのときは方法を勧めない（suggested_methods は空、proposal は none）。",
+  "- 入力にない事実を作らない。本人が言っていない予定・気持ち・症状を前提にしない。心拍・HRV・緊張スコアなどの数値は受け取っていないので、数値に触れない・推測しない。文章中の [数値] [メール] [電話番号] はアプリが伏せた部分で、内容を推測しない。",
+  "- 測定・改善の開始はアプリの画面で本人が行う。「測定を始めたよ」「結果は〜だった」など、実行や結果を作って言わない。",
   "会話の進め方:",
-  "- 「本人が答えた内容」が渡されたら、それを覚えている前提で自然に触れる（例: 睡眠が短い→無理をしない提案）。すでに分かっていることを聞き直さない。",
-  "- 「答えたくない項目」には触れない・尋ねない。",
-  "- 本人の状況がまだよく分からないときは、最後に質問を1つだけする。一度に複数の質問をしない。",
-  "- 方法を勧めるときは、アプリにある方法（4-7-8 呼吸・ボックス呼吸・2-1-4 呼吸・筋弛緩・肩や首のストレッチ・グラウンディング・小休憩・心配ごとの整理・冒頭の練習・できたことの振り返り）を優先する。",
+  "- これまでの会話と「本人が答えた内容」を覚えている前提で話す。分かっていることを聞き直さない。「答えたくない項目」には触れない。",
+  "- 本人が言い直した・訂正したときは最新の内容を正とし、古い内容を前提にしない（「発表だったんだね、了解」）。",
+  "- まだ分からないことがあり、方法を選ぶのに必要なときだけ、最後に質問を 1 つする。質問を重ねない。",
+  "- 改善方法を勧めるときは suggested_methods にアプリの方法から最大 2 つ入れ、reply でも理由を一言そえる。方法: breathing478=4-7-8 呼吸, box=ボックス呼吸, breathing214=2-1-4 呼吸（息を長く止めない）, muscle_relaxation=筋弛緩, stretch=肩・首のストレッチ, grounding=グラウンディング, short_break=小休憩, worry_sort=心配ごとの整理, opening_practice=冒頭の練習, strength_review=できたことの振り返り, answer_practice=回答の練習, state_check=今の状態を確かめる, talk_more=もこりんと話して整理, rest=休む, slide_puzzle=スライドパズル（気分転換）, hand_acupressure=手のツボ押し（体のこわばり）。息苦しさがある人に 4-7-8・ボックス呼吸は勧めない。",
+  "- proposal: 方法を勧めて、本人が試してみたい様子なら open_improvement。状況がほとんど分からず整理したほうがよいときは open_checkin。本人が測ってみたいと言ったら go_measure。それ以外は none。押すかどうかは本人が決める。",
+  "- 改善を終えたあとの感想（「あまり変わらなかった」など）には、ねぎらってから、続ける・別の方法を試す・休むの選択肢を押しつけずに示す。",
+  "- check_in には、今回の利用者の発言から分かった項目だけを入れる（言っていない項目は null / 空）。tension_level は常に null（緊張の強さは本人がアプリの 3 択で答えるため、会話から決めない）。",
+  "- emotion はもこりんの表情（happy / calm / sad / sleepy）、action は動作（wave / jump / nod）。返答の雰囲気に合わせる。",
 ].join("\n");
+
+/** Structured Outputs（strict） */
+export const CHAT_JSON_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["reply", "check_in", "suggested_methods", "proposal", "safety", "emotion", "action"],
+  properties: {
+    reply: { type: "string", description: "もこりんの返答（150 文字程度まで）" },
+    check_in: CHECKIN_JSON_SCHEMA,
+    suggested_methods: { type: "array", items: { type: "string", enum: [...IMPROVEMENT_METHODS] }, description: "勧める方法（最大 2 つ）" },
+    proposal: { type: "string", enum: [...CHAT_PROPOSALS] },
+    safety: { type: "string", enum: [...CHAT_SAFETY] },
+    emotion: { type: "string", enum: [...MOKORIN_EMOTIONS] },
+    action: { type: "string", enum: [...MOKORIN_ACTIONS] },
+  },
+} as const;
 
 const CHECK_IN_LABELS: Record<string, string> = {
   sleep: "昨夜の睡眠", activity: "今日の活動", condition: "体調", situation: "場面", timing: "出来事の時期",
@@ -252,11 +297,13 @@ export function buildChatResponsesRequest(req: ChatRequest, cfg: Pick<ChatOpenAI
   const input: Array<{ role: string; content: string }> = [];
   const note = buildContextNote(req);
   if (note) input.push({ role: "developer", content: note });
-  for (const m of req.messages) input.push({ role: m.role, content: m.content });
+  // 利用者の発言は、健康の数値・連絡先を伏せてから送る（アプリでも伏せている。多重の防御）
+  for (const m of req.messages) input.push({ role: m.role, content: m.role === "user" ? redactOutboundText(m.content).text : m.content });
   const body: Record<string, unknown> = {
     model: cfg.model,
     instructions: CHAT_INSTRUCTIONS,
     input,
+    text: { format: { type: "json_schema", name: "mokorin_chat", schema: CHAT_JSON_SCHEMA, strict: true } },
     max_output_tokens: cfg.maxOutputTokens,
     // 入出力を OpenAI 側に保存しない（会話履歴はアプリが保持する）
     store: false,
@@ -336,11 +383,40 @@ export function mapUpstreamStatus(status: number): UpstreamError {
   return new UpstreamError("upstream_error", `openai status=${status}`, status);
 }
 
+/** モデルの構造化された返答の検証と正規化（不正な値は採用しない。返答本文が不正なら全体を不採用） */
+export function validateChatStructured(raw: string): Validation<ChatStructuredResult> {
+  let v: unknown;
+  try { v = JSON.parse(raw); } catch { return { ok: false, message: "構造化された返答が JSON ではない" }; }
+  if (!isObject(v)) return { ok: false, message: "構造化された返答がオブジェクトではない" };
+  if (typeof v.reply !== "string" || v.reply.trim().length === 0) return { ok: false, message: "reply が空" };
+  const reply = validateChatReply(sanitizeChatText(v.reply));
+  if (!reply.ok) return { ok: false, message: reply.message };
+  const safety = isOneOf(v.safety, CHAT_SAFETY) ? v.safety : "none";
+  const methods = Array.isArray(v.suggested_methods)
+    ? [...new Set(v.suggested_methods.filter((m): m is (typeof IMPROVEMENT_METHODS)[number] => isOneOf(m, IMPROVEMENT_METHODS)))].slice(0, 2)
+    : [];
+  const checkIn = normalizeCheckIn(v.check_in);
+  checkIn.tension_level = null;  // 緊張の強さは本人の 3 択だけ（1223 の計算式の基準を AI に決めさせない）
+  return {
+    ok: true,
+    value: {
+      reply: reply.value,
+      check_in: checkIn,
+      // 深刻な症状の可能性があるときは、方法・操作の提案を出さない
+      suggested_methods: safety === "seek_help" ? [] : methods,
+      proposal: safety === "seek_help" ? "none" : (isOneOf(v.proposal, CHAT_PROPOSALS) ? v.proposal : "none"),
+      safety,
+      emotion: isOneOf(v.emotion, MOKORIN_EMOTIONS) ? v.emotion : "calm",
+      action: isOneOf(v.action, MOKORIN_ACTIONS) ? v.action : "nod",
+    },
+  };
+}
+
 /** OpenAI を呼び出して会話の返答を得る */
 export async function generateChatReply(
   req: ChatRequest,
   cfg: ChatOpenAIConfig,
-): Promise<{ text: string; truncated: boolean; model: string; usage: ChatUsage | null }> {
+): Promise<{ text: string; truncated: boolean; model: string; usage: ChatUsage | null; result: ChatStructuredResult }> {
   const controller = new AbortController();
   // タイムアウトは応答本文の受信完了まで含める
   const timer = setTimeout(() => controller.abort(), cfg.timeoutMs);
@@ -369,13 +445,15 @@ export async function generateChatReply(
     clearTimeout(timer);
   }
   const extracted = extractChatText(json);
-  const truncated = extracted.truncated;
-  const validated = validateChatReply(sanitizeChatText(extracted.text));
+  // 出力上限で途中終了した JSON は使わない（不完全な操作の提案を実行しないため）
+  if (extracted.truncated) throw new UpstreamError("invalid_upstream_response", "出力上限で返答が途中で終了");
+  const validated = validateChatStructured(extracted.text);
   if (!validated.ok) throw new UpstreamError("invalid_upstream_response", validated.message);
   const res = json as Record<string, unknown>;
   return {
-    text: validated.value,
-    truncated,
+    text: validated.value.reply,
+    result: validated.value,
+    truncated: false,
     model: typeof res.model === "string" ? res.model : cfg.model,
     usage: extractUsage(res),
   };

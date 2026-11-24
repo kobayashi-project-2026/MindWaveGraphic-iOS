@@ -30,6 +30,8 @@ const BASE = option("--base", "http://127.0.0.1:8787").replace(/\/$/, "");
 const ALLOW_REAL = flag("--allow-real");
 const ALLOW_UNKNOWN = flag("--allow-unknown-mode");
 const PHASE = option("--phase", "all");            // all | first | rest
+// --scenario ai: 2026-11-24 の AI 接続の確認（状況確認画面 step=checkin 1 件 ＋ AI 相談 3 往復＝最大 4 件。架空の内容のみ）
+const SCENARIO = option("--scenario", "legacy");
 const STATE_FILE = option("--state", "");
 const BUDGET_FILE = option("--budget-file", "");
 const BUDGET = Number(option("--budget", "5"));
@@ -120,6 +122,63 @@ async function main() {
   console.log(`${unauth.status === 401 ? "OK " : "NG "} 認証: 誤ったトークンは ${unauth.status}（OpenAI へは送られない）`);
   if (unauth.status !== 401) totals.failures += 1;
 
+  if (SCENARIO === "ai") {
+    await aiScenario(token);
+  } else {
+    await legacyScenario(token);
+  }
+
+  const cost = (totals.input * PRICE_INPUT + totals.output * PRICE_OUTPUT) / 1_000_000;
+  console.log(`\n合計: リクエスト ${totals.calls} 件 / 入力 ${totals.input} / 出力 ${totals.output}（うち推論 ${totals.reasoning}）トークン`);
+  console.log(`概算料金: $${cost.toFixed(6)}（入力 $${PRICE_INPUT} / 出力 $${PRICE_OUTPUT} per 1M。キャッシュ入力 $${PRICE_CACHED} は未考慮のため上限側の見積もり。STUB では 0）`);
+  process.exit(totals.failures === 0 ? 0 : 1);
+}
+
+/** 2026-11-24 の AI 接続（架空の内容だけを送る。計測値・個人情報は含めない） */
+async function aiScenario(token: string) {
+  const METHODS = ["breathing478", "box", "breathing214", "muscle_relaxation", "stretch", "grounding", "short_break", "worry_sort",
+    "opening_practice", "strength_review", "answer_practice", "state_check", "talk_more", "rest", "slide_puzzle", "hand_acupressure"];
+  // 1) 状況確認画面（1033）の自由入力: 今の質問は「睡眠」
+  const ci = { causes: [], body_signals: [], declined: [], asked: ["sleep"],
+    remaining_slots: ["sleep", "activity", "condition", "situation", "emotion", "tension", "cause", "support"] };
+  const c = await post("/v1/context-assist", { schema_version: 1, request_id: uuid(), conversation_id: uuid(), locale: "ja-JP", step: "checkin",
+    messages: [{ role: "user", content: "昨日は4時間くらいしか眠れなかった" }],
+    current: { scene: null, conditions: [], check_in: ci, next_slot: "sleep" } }, token);
+  const res = c.json?.result;
+  record("状況確認 step=checkin 「昨日は4時間くらいしか眠れなかった」", c,
+    res ? `→ sleep=${res.check_in?.sleep} tension_level=${res.check_in?.tension_level}（必ず null）\n     もこりん: ${res.reply}` : "");
+  console.log(`     判定: ${res?.check_in?.sleep === "3_5h" && res?.check_in?.tension_level === null ? "OK（睡眠を理解・緊張の強さは決めない）" : "要確認"}`);
+  if (stopIfFailed(c)) return;
+
+  // 2) AI 相談 3 往復（前の発言を踏まえる・訂正・方法の提案）
+  const chatId = uuid();
+  const chat: Array<{ role: "user" | "assistant"; content: string }> = [];
+  const turns = [
+    "明日、ゼミで発表があって緊張してる",
+    "あ、ごめん。発表じゃなくて、実は就職の面接だった",
+    "肩に力が入ってる感じ。今できることはある？",
+  ];
+  for (const text of turns) {
+    if (stopped) break;
+    chat.push({ role: "user", content: text });
+    const r = await post("/v1/chat", {
+      schema_version: 1, request_id: uuid(), conversation_id: chatId, locale: "ja-JP", messages: chat,
+      context: { scene: null, measurement: null }, consent: { biometric_context_consented: false, consent_version: 1 },
+    }, token);
+    const x = r.json?.result;
+    record(`chat 「${text}」`, r, r.json?.reply
+      ? `もこりん（${[...r.json.reply.text].length}文字）: ${r.json.reply.text}\n     → methods=[${x?.suggested_methods ?? "-"}] proposal=${x?.proposal ?? "-"} safety=${x?.safety ?? "-"} situation=${x?.check_in?.situation ?? "null"} tension_level=${x?.check_in?.tension_level ?? "null"} emotion=${x?.emotion}/${x?.action}`
+      : "");
+    if (stopIfFailed(r) || !r.json?.reply) break;
+    const schemaOk = x && Array.isArray(x.suggested_methods) && x.suggested_methods.every((m: string) => METHODS.includes(m))
+      && x.suggested_methods.length <= 2 && ["none", "open_improvement", "open_checkin", "go_measure"].includes(x.proposal)
+      && ["none", "seek_help"].includes(x.safety) && x.check_in?.tension_level === null;
+    console.log(`     アプリのスキーマとの一致: ${schemaOk ? "OK" : "NG"}`);
+    chat.push({ role: "assistant", content: r.json.reply.text });
+  }
+}
+
+async function legacyScenario(token: string) {
   // もこりんの状況整理（3往復）。--phase first は1件目だけ、--phase rest は保存した状態から続ける
   type ContextState = { conversationId: string; messages: Array<{ role: "user" | "assistant"; content: string }>;
     current: { scene: string | null; conditions: string[]; tension: string | null }; step: string; turn: number };
@@ -179,11 +238,6 @@ async function main() {
     if (stopIfFailed(r) || !r.json?.reply) break;
     chat.push({ role: "assistant", content: r.json.reply.text });
   }
-
-  const cost = (totals.input * PRICE_INPUT + totals.output * PRICE_OUTPUT) / 1_000_000;
-  console.log(`\n合計: リクエスト ${totals.calls} 件 / 入力 ${totals.input} / 出力 ${totals.output}（うち推論 ${totals.reasoning}）トークン`);
-  console.log(`概算料金: $${cost.toFixed(6)}（入力 $${PRICE_INPUT} / 出力 $${PRICE_OUTPUT} per 1M。キャッシュ入力 $${PRICE_CACHED} は未考慮のため上限側の見積もり。STUB では 0）`);
-  process.exit(totals.failures === 0 ? 0 : 1);
 }
 
 main().catch((e) => {

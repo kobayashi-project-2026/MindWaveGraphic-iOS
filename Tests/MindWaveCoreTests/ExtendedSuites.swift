@@ -15,4 +15,5 @@ func runExtendedSuites() async {
     await MokorinCheckInTests.runStep35Async()
     await MokorinFlowTests.run()
     await FinalIntegrationTests.run()
+    await AIConnectionTests.run()
 }
