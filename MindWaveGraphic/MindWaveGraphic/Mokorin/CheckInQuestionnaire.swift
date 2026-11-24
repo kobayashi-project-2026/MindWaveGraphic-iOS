@@ -241,13 +241,50 @@ nonisolated struct CheckInQuestionnaire: Equatable, Sendable {
     /// すべての質問を終えたことにする（「スキップ」）。答えた内容は残す
     mutating func finishNow() { index = Self.questions.count }
 
+    /// 本人が答えた（選択肢・今の質問への返事・答えない）か。会話からの推定（.inferred）は回答済みにしない（2026-11-25）
     func isAnswered(_ slot: CheckInSlot) -> Bool {
         if checkIn.declined.contains(slot) { return true }
         switch slot {
         case .tension: return checkIn.acuteQ0 != nil
-        case .cause: return !(checkIn.causes?.value.isEmpty ?? true)
-        default: return checkIn.isSettled(slot)
+        default: return checkIn.isKnown(slot) && source(of: slot) == .user
         }
+    }
+
+    /// 項目の値の出どころ（本人 / 推定）。値がなければ nil
+    func source(of slot: CheckInSlot) -> CheckInSource? {
+        switch slot {
+        case .sleep: return checkIn.sleep?.source
+        case .activity: return checkIn.activity?.source
+        case .condition: return checkIn.condition?.source
+        case .situation: return checkIn.situation?.source
+        case .timing: return checkIn.timing?.source
+        case .emotion: return checkIn.emotion?.source
+        case .tension: return checkIn.acuteTension?.source
+        case .cause: return checkIn.causes?.source
+        case .body: return checkIn.body?.source
+        case .support: return checkIn.support?.source
+        }
+    }
+
+    /// 本人が答えた内容だけ（推定は除く）。外部 AI に「回答済み」として伝えるときに使う
+    var confirmedCheckIn: MokorinCheckIn {
+        var c = checkIn
+        if c.sleep?.source == .inferred { c.sleep = nil }
+        if c.activity?.source == .inferred { c.activity = nil }
+        if c.condition?.source == .inferred { c.condition = nil }
+        if c.situation?.source == .inferred { c.situation = nil }
+        if c.timing?.source == .inferred { c.timing = nil }
+        if c.emotion?.source == .inferred { c.emotion = nil }
+        if c.causes?.source == .inferred { c.causes = nil }
+        if c.body?.source == .inferred { c.body = nil }
+        if c.support?.source == .inferred { c.support = nil }
+        return c
+    }
+
+    /// 今の質問に、会話から推定した値が選ばれた状態で表示されているか（本人がタップして確定する）
+    var currentHasInferredSuggestion: Bool {
+        guard let slot = current?.slot, slot != .tension else { return false }
+        return checkIn.isKnown(slot) && source(of: slot) == .inferred
     }
 
     private mutating func record(_ option: CheckInOption, now: Date) {
@@ -334,21 +371,45 @@ nonisolated struct CheckInQuestionnaire: Equatable, Sendable {
         }
         e.tension = nil  // 旧 0〜100 の数値・AI の推定は記録しない（1223 の STEP 3.5 の 3 択だけを使う）
         if e.situationNote != nil { checkIn.situationNote = e.situationNote }
-        let changed = checkIn.apply(e, source: .user, at: now)
+        // 本人の発言と推定を区別する（2026-11-25）:
+        // - 今の質問への答え・すでに尋ねた質問の言い直し → 本人の回答（.user）
+        // - まだ尋ねていない質問について話した内容 → 推定（.inferred）。その質問では選ばれた状態で表示し、本人がタップして確定する
+        let alreadyAsked = Set(checkIn.asked).union(asked.map { [$0] } ?? [])
+        let changedUser = checkIn.apply(Self.keeping(e, slots: alreadyAsked), source: .user, at: now)
+        let changedInferred = checkIn.apply(Self.keeping(e, slots: Set(CheckInSlot.allCases).subtracting(alreadyAsked)), source: .inferred, at: now)
+        let changed = changedUser.union(changedInferred)
         let aiReply = ai?.reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        if let asked, changed.contains(asked) {
+        let turn = freeTexts.count
+        if let asked, changedUser.contains(asked) {
             advance()
-            return ((aiReply?.isEmpty == false ? aiReply! : "「\(Self.short(text))」なんだね。教えてくれてありがとう！"), true)
+            return ((aiReply?.isEmpty == false ? aiReply! : Self.pick(["教えてくれてありがとう！", "うん、受け取ったよ。", "わかった、ありがとう！"], turn)), true)
         }
         if let aiReply, !aiReply.isEmpty { return (aiReply, false) }
         if !changed.isEmpty {
-            // ほかの質問の答え（訂正を含む）。後でその質問は聞き直さない
-            return ("「\(Self.short(text))」なんだね。覚えておくね！", false)
+            return (Self.pick(["ありがとう。その話は、あとの質問で選んでおくね。", "うん、覚えておくね。あとで確かめさせてね。"], turn), false)
         }
-        return ("「\(Self.short(text))」って教えてくれてありがとう！その気持ちも大切にもこりんが覚えておくね。", false)
+        return (Self.pick(["話してくれてありがとう。よかったら下の選択肢からも選んでね。", "そっか。いちばん近いものを下から選んでみてね。"], turn), false)
     }
 
-    private static func short(_ t: String) -> String { t.count > 24 ? String(t.prefix(24)) + "…" : t }
+    private static func pick(_ options: [String], _ i: Int) -> String { options[i % options.count] }
+
+    /// 指定した項目だけを残した抽出
+    private static func keeping(_ e: CheckInExtraction, slots: Set<CheckInSlot>) -> CheckInExtraction {
+        var r = CheckInExtraction()
+        if slots.contains(.sleep) { r.sleep = e.sleep }
+        if slots.contains(.activity) { r.activity = e.activity }
+        if slots.contains(.condition) { r.condition = e.condition }
+        if slots.contains(.situation) { r.situation = e.situation; r.situationNote = e.situationNote }
+        if slots.contains(.timing) { r.timing = e.timing }
+        if slots.contains(.emotion) { r.emotion = e.emotion }
+        if slots.contains(.cause) { r.causes = e.causes }
+        if slots.contains(.body) { r.body = e.body }
+        if slots.contains(.support) { r.support = e.support }
+        r.declined = e.declined.intersection(slots)
+        r.tentative = e.tentative.intersection(slots)
+        return r
+    }
+
 
     // MARK: - 引き継ぎ
 

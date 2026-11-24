@@ -40,6 +40,25 @@ function isContextRequest(body: Record<string, unknown>): boolean {
   return text?.format?.name === "mokorin_context";
 }
 
+/** 1033 の状況確認画面（step=checkin・mokorin_checkin）の要求か */
+function isCheckinStepRequest(body: Record<string, unknown>): boolean {
+  const text = body.text as { format?: { name?: string } } | undefined;
+  return text?.format?.name === "mokorin_checkin";
+}
+
+/** 状況確認画面のスタブ（キーワードによる機械的なもの。AI の判断ではない） */
+export function stubCheckinStepResult(body: Record<string, unknown>): Record<string, unknown> {
+  const input = Array.isArray(body.input) ? (body.input as Array<{ role?: string; content?: unknown }>) : [];
+  const note = (input.find((m) => m.role === "developer")?.content as string) ?? "";
+  const ctx = stubContextResult(body) as { check_in: Record<string, unknown> };
+  const ci = { ...ctx.check_in } as Record<string, unknown>;
+  delete ci.tension_level; delete ci.declined;
+  const key = /check_in\.([a-z_]+):/.exec(note)?.[1];
+  const v = key ? ci[key] : null;
+  const answered = key !== undefined && v !== null && v !== undefined && !(Array.isArray(v) && v.length === 0);
+  return { reply: `${STUB_CHAT_PREFIX}${answered ? "受け取ったよ。" : "選択肢から選んでね。"}`, answered_current: answered, check_in: ci, emotion: "calm", action: "nod" };
+}
+
 const STUB_SCENE_TEXT: Record<string, string> = {
   interview: "面接や発表の前", sports: "試合や大会の前", important: "大切な予定の前", work: "作業や勉強の前", calm: "特に予定はない",
 };
@@ -233,6 +252,7 @@ export function createStubFetch(mode: StubMode = "ok", calls: StubCall[] = []): 
           : JSON.stringify({ ...STUB_INSIGHT, analysis: "自律神経が整いました。" })));
       case "ok":
       default:
+        if (isCheckinStepRequest(body)) return Response.json(responsesApiBody(JSON.stringify(stubCheckinStepResult(body))));
         if (context) return Response.json(responsesApiBody(JSON.stringify(stubContextResult(body))));
         return Response.json(responsesApiBody(chat ? JSON.stringify(stubChatStructured(body)) : JSON.stringify(STUB_INSIGHT)));
     }

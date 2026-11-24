@@ -184,6 +184,8 @@ nonisolated struct ChatAIProposal: Equatable, Sendable {
     var seekHelp: Bool
     var emotion: MokorinEmotion
     var motion: MokorinAction
+    /// AI が勧めた方法のうち、アプリにない（または上限を超えた）ために使わなかったものがある
+    var droppedMethods: Bool = false
 
     static let empty = ChatAIProposal(methods: [], action: .none, seekHelp: false, emotion: .calm, motion: .nod)
 
@@ -198,7 +200,8 @@ nonisolated struct ChatAIProposal: Equatable, Sendable {
             action: seekHelp ? .none : (Action(rawValue: r.proposal) ?? .none),
             seekHelp: seekHelp,
             emotion: MokorinEmotion(rawValue: r.emotion) ?? .calm,
-            motion: MokorinAction(rawValue: r.action) ?? .nod)
+            motion: MokorinAction(rawValue: r.action) ?? .nod,
+            droppedMethods: !seekHelp && Set(r.suggestedMethods).count > min(methods.count, 2))
     }
 }
 

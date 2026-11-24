@@ -59,6 +59,9 @@ struct ContextCalibrationView: View {
     @State private var consultOrigin: CheckInAIService.Origin? = nil
     /// 自由入力で今の質問に答えて次の質問へ進んだとき、もこりんの返答を少しのあいだ残す
     @State private var keepConsultOnAdvance = false
+    /// 外部AIへの文章送信の同意（AI 相談・設定と共通。既定オフ。本人が選んだときだけ変える）
+    @State private var aiConsented = ChatTextConsentStore().isConsented
+    @State private var showAIConsentSheet = false
 
     init(flowState: AppFlowState, onComplete: (() -> Void)? = nil) {
         self.flowState = flowState
@@ -95,6 +98,9 @@ struct ContextCalibrationView: View {
         }
         if let answer = selectedAnswer, q.responses.indices.contains(answer) {
             return q.responses[answer]
+        }
+        if questionnaire.currentHasInferredSuggestion {
+            return q.prompt + "\nさっきの話から選んでおいたよ。合っていたらタップしてね。"
         }
         return q.prompt
     }
@@ -156,11 +162,22 @@ struct ContextCalibrationView: View {
                     }
                 }
 
-                // ▼ 3. 画面下部固定：相談テキスト入力 ＋ 音声マイクバー
+                // ▼ 3. 画面下部固定：外部AIの利用（任意・既定オフ）の案内 ＋ 相談テキスト入力 ＋ 音声マイクバー
+                if showsAIConsentPrompt {
+                    aiConsentPrompt
+                }
                 consultBar
             }
         }
         .preferredColorScheme(.dark)
+        .sheet(isPresented: $showAIConsentSheet) {
+            CheckInAIConsentSheet { agreed in
+                aiService.setConsented(agreed)
+                aiConsented = aiService.isConsented
+                showAIConsentSheet = false
+            }
+            .presentationDetents([.medium, .large])
+        }
         .onAppear {
             #if DEBUG
             // シミュレーター検証用: MW_CHECKIN_START=<質問の名前（例: tension・support）> でその質問から表示する
@@ -169,7 +186,8 @@ struct ContextCalibrationView: View {
                 questionnaire.debugAnswerFirstOptions(until: slot)
             }
             // シミュレーター検証用: MW_CHECKIN_SAY="文" で自由入力を 1 回送る（MW_CHAT_TEST_CONSENT=1 で外部AIへの送信に同意した状態にする）
-            if ProcessInfo.processInfo.environment["MW_CHAT_TEST_CONSENT"] == "1" { ChatTextConsentStore().setConsented(true) }
+            if ProcessInfo.processInfo.environment["MW_CHAT_TEST_CONSENT"] == "1" { ChatTextConsentStore().setConsented(true); aiConsented = true }
+            if ProcessInfo.processInfo.environment["MW_CHAT_TEST_CONSENT"] == "0" { ChatTextConsentStore().setConsented(false); aiConsented = false }
             if let say = ProcessInfo.processInfo.environment["MW_CHECKIN_SAY"], !say.isEmpty, consultResponse == nil {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 2) { processConsultation(say) }
             }
@@ -543,6 +561,30 @@ struct ContextCalibrationView: View {
         }
     }
 
+    // MARK: - 外部AIの利用の案内（任意・既定オフ。2026-11-25）
+
+    /// サーバーが設定済みで、まだ同意していないときだけ表示（拒否してもそのまま使える）
+    private var showsAIConsentPrompt: Bool {
+        aiService.isServerConfigured && !aiConsented && !questionnaire.safetyStop
+    }
+
+    private var aiConsentPrompt: some View {
+        Button { showAIConsentSheet = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "sparkles")
+                Text("話した言葉をAIで読み取る（任意・いまはオフ）")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold))
+            }
+            .font(.caption2)
+            .foregroundStyle(.white.opacity(0.75))
+            .padding(.horizontal, 12).padding(.vertical, 5)
+            .background(Capsule().fill(Color.white.opacity(0.08)))
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+        .accessibilityIdentifier("checkin_ai_consent_prompt")
+    }
+
     // MARK: - 下部固定：自由相談＆音声入力バー
 
     private var consultBar: some View {
@@ -768,4 +810,43 @@ struct LaunchStarfieldBG: View {
 
 #Preview {
     ContextCalibrationView(flowState: AppFlowState())
+}
+
+// MARK: - 外部AIの利用の同意（状況確認画面から。AI 相談・設定と同じ同意）
+
+private struct CheckInAIConsentSheet: View {
+    let onChoose: (Bool) -> Void
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("話した言葉をAIで読み取りますか？")
+                    .font(.headline)
+                Text("オンにすると、この画面の入力欄やマイクで話した言葉を、自前のサーバーを通して外部のAI（OpenAI）へ送り、もこりんの返事と選択肢の読み取りに使います。オフのままでも、選択肢だけでこれまでどおり使えます。")
+                    .font(.subheadline)
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("送るもの: この画面で入力・話した文章と、選んだ答え（睡眠・予定・気持ちなどの選択肢）", systemImage: "arrow.up.circle")
+                    Label("送らないもの: 心拍・HRV・緊張スコアなどの計測値、今の緊張の強さ（3択）、体のつらさが強いときの言葉", systemImage: "nosign")
+                    Label("送る前に、健康の数値・病名や服薬の言葉・名前・連絡先・住所などを伏せます", systemImage: "eye.slash")
+                    Label("会話はAI側・サーバーに保存しません", systemImage: "lock")
+                    Label("設定の「AI相談・もこりんの文章を外部AIへ送信」でいつでも取り消せます", systemImage: "gearshape")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                Button { onChoose(true) } label: {
+                    Text("同意してAIを使う").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .tint(.cyan)
+                .accessibilityIdentifier("checkin_ai_consent_agree")
+                Button { onChoose(false) } label: {
+                    Text("使わない（選択肢だけで続ける）").frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("checkin_ai_consent_decline")
+            }
+            .padding(22)
+        }
+        .preferredColorScheme(.dark)
+    }
 }

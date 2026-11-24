@@ -14,6 +14,7 @@ import { SCHEMA_VERSION, type Validation } from "./contract.ts";
 import { CHAT_SCENES, extractUsage, type ChatUsage } from "./chat.ts";
 import { UpstreamError, upstreamErrorFromResponse } from "./openai.ts";
 import { redactOutboundText } from "./privacy.ts";
+import { CHECKIN_STEP_INSTRUCTIONS, CHECKIN_STEP_SCHEMA, buildCheckinStepNote, normalizeCheckinStep } from "./checkin-step.ts";
 
 export const CONTEXT_SCENES = CHAT_SCENES;
 export const BODY_CONDITIONS = ["running", "stairs", "smoking", "caffeine", "sleep_lack", "after_meal", "none"] as const;
@@ -183,12 +184,6 @@ export const CONTEXT_INSTRUCTIONS = [
   "- 深刻な体の症状（胸の痛み・息苦しさなど）を話されたら、無理をせず近くの人や医療機関に相談するよう短く伝える。診断はしない。",
   "- 長い説明を求められたときだけ詳しく話す（それでも160文字以内）。",
   CHECKIN_INSTRUCTIONS,
-  "step が checkin のとき（アプリの状況確認画面。2026-11-24）:",
-  "- 質問と選択肢はアプリが順番に表示している。今尋ねている項目（next_slot）に利用者の発言が答えていれば、その答えを check_in に入れ、reply は短い受け止め（1〜2 文・60 文字程度）だけにして、次の質問はしない（アプリが次の質問を出す）。",
-  "- 答えていない・雑談や質問だったときは、短く答えてから、今尋ねている項目にやさしく話を戻す（質問は 1 つだけ）。",
-  "- tension_level と tension_candidate は常に null。緊張の強さは本人がアプリの 3 択で答える（会話の言葉から決めない）。",
-  "- 本人がはっきり言った内容だけを入れる。言っていない項目を回答済みにしない。",
-  "- sleep の unknown は「覚えていない」「分からない」と言ったときだけ。「あまり眠れなかった」「寝不足」のように時間が分からない答えは sleep を null にし、reply で時間をやさしく確かめる（例:「あまり眠れなかったんだね。だいたい何時間くらいだった？」）。同じように、選択肢の『分からない』系の値（emotion の unsure・causes の unknown・body_signals の unsure）は本人がそう言ったときだけ使う。",
 ].join("\n");
 
 /** OpenAI Structured Outputs（strict）に渡す JSON Schema */
@@ -224,14 +219,19 @@ export function buildContextResponsesRequest(
   req: ContextAssistRequest,
   cfg: { model: string; maxOutputTokens: number; reasoningEffort?: string },
 ): Record<string, unknown> {
-  const input: Array<{ role: string; content: string }> = [{ role: "developer", content: buildCurrentNote(req) }];
-  // 利用者の発言は、健康の数値・連絡先を伏せてから送る（アプリでも伏せている。多重の防御）
+  const checkin = req.step === "checkin";
+  // step=checkin（1033 の状況確認画面）は専用の短い指示とスキーマを使う（2026-11-25）
+  const note = checkin ? buildCheckinStepNote(req.current.check_in, req.current.next_slot) : buildCurrentNote(req);
+  const input: Array<{ role: string; content: string }> = [{ role: "developer", content: note }];
+  // 利用者の発言は、健康の数値・個人情報を伏せてから送る（アプリでも伏せている。多重の防御）
   for (const m of req.messages) input.push({ role: m.role, content: m.role === "user" ? redactOutboundText(m.content).text : m.content });
   const body: Record<string, unknown> = {
     model: cfg.model,
-    instructions: CONTEXT_INSTRUCTIONS,
+    instructions: checkin ? CHECKIN_STEP_INSTRUCTIONS : CONTEXT_INSTRUCTIONS,
     input,
-    text: { format: { type: "json_schema", name: "mokorin_context", schema: CONTEXT_JSON_SCHEMA, strict: true } },
+    text: { format: checkin
+      ? { type: "json_schema", name: "mokorin_checkin", schema: CHECKIN_STEP_SCHEMA, strict: true }
+      : { type: "json_schema", name: "mokorin_context", schema: CONTEXT_JSON_SCHEMA, strict: true } },
     max_output_tokens: cfg.maxOutputTokens,
     store: false,
   };
@@ -345,13 +345,24 @@ export async function generateContextAssist(
   } catch {
     throw new UpstreamError("invalid_upstream_response", "output_text が JSON ではない");
   }
+  if (req.step === "checkin") {
+    // 1033 の状況確認画面: 専用の結果をアプリの ContextAssistResult の形にする（緊張の強さは常に null）
+    const step = isObject(parsed) ? normalizeCheckinStep(parsed) : null;
+    if (!step) throw new UpstreamError("invalid_upstream_response", "checkin の結果が不正");
+    if (chars(step.reply) > CONTEXT_LIMITS.maxReplyChars) throw new UpstreamError("invalid_upstream_response", "reply が長すぎる");
+    if (PROHIBITED.some((p) => step.reply.includes(p))) throw new UpstreamError("invalid_upstream_response", "reply に医療的表現");
+    return {
+      result: {
+        reply: step.reply, scene_candidate: null, condition_candidates: [], needs_clarification: !step.answered_current,
+        clarification_question: null, tension_candidate: null, emotion: step.emotion, action: step.action,
+        situation_note: null, user_intent: "answer", check_in: step.check_in,
+      },
+      model: typeof json.model === "string" ? json.model : cfg.model,
+      usage: extractUsage(json),
+    };
+  }
   const validated = validateContextResult(parsed);
   if (!validated.ok) throw new UpstreamError("invalid_upstream_response", validated.message);
-  if (req.step === "checkin") {
-    // 緊張の強さは本人の 3 択だけ（1223 の急性緊張スコアの基準 Q0 を AI に決めさせない）
-    validated.value.check_in.tension_level = null;
-    validated.value.tension_candidate = null;
-  }
   return {
     result: validated.value,
     model: typeof json.model === "string" ? json.model : cfg.model,

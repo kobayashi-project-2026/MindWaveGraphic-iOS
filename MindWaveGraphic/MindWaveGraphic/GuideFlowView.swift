@@ -923,7 +923,12 @@ struct GuideFlowView: View {
                     .accessibilityIdentifier("mokorin_recommendation")
                     
                     // ━━━ 第1階層：改善方法のカテゴリ（呼吸法 / スライドパズル / 手のツボ押し）
-                    sectionHeader("改善方法を選ぶ", note: "まずは種類を選択")
+                    // AI 相談で選んだ手順の方法（筋弛緩・ストレッチなど）は、見出しのすぐ下に手順を開いて表示する（2026-11-25）
+                    if let m = chosenStepMethod {
+                        chosenStepMethodCard(m)
+                    }
+
+                    sectionHeader(chosenStepMethod == nil ? "改善方法を選ぶ" : "ほかの改善方法", note: "まずは種類を選択")
                     
                     VStack(spacing: 10) {
                         ForEach(ImprovementCategory.allCases) { category in
@@ -961,7 +966,7 @@ struct GuideFlowView: View {
                     // ガイドのない方法（手順を見て自分で）
                     sectionHeader("手順を見て自分で", note: "タイマーなし")
                     VStack(spacing: 8) {
-                        ForEach(stepOnlyMethods, id: \.self) { method in
+                        ForEach(stepOnlyMethods.filter { $0 != chosenStepMethod }, id: \.self) { method in
                             DisclosureGroup(isExpanded: Binding(
                                 get: { expandedStepMethods.contains(method) || chosenMethod == method },
                                 set: { open in
@@ -1028,6 +1033,11 @@ struct GuideFlowView: View {
                     sessionElapsed = d
                 }
 #if DEBUG
+                // シミュレーター検証用: MW_PREFERRED_METHOD=<ImprovementMethod の値> で、AI 相談で選んだのと同じ状態にする
+                if let raw = ProcessInfo.processInfo.environment["MW_PREFERRED_METHOD"], let m = ImprovementMethod(rawValue: raw), chosenMethod == nil {
+                    flowState.preferredImprovementMethod = m
+                    applyPreferredMethod()
+                }
                 // シミュレーター検証用: MW_GUIDE_TOOL=puzzle / acupressure でパズル・ツボ押しを開く
                 if let raw = ProcessInfo.processInfo.environment["MW_GUIDE_TOOL"], let tool = ImprovementCategory(rawValue: raw),
                    tool != .breathing, activeInteractiveTool == nil, beforeSnapshot == nil {
@@ -1050,6 +1060,43 @@ struct GuideFlowView: View {
                 ContextCalibrationView(flowState: flowState) { showMokorinTalk = false }
             }
             .onChange(of: flowState.preferredImprovementMethod) { _, _ in applyPreferredMethod() }
+        }
+
+        /// AI 相談で選んだ方法のうち、手順を見て自分で行う方法（タイマーなし）
+        private var chosenStepMethod: ImprovementMethod? {
+            guard let m = chosenMethod, m.guideExercise == nil, m.interactiveExercise == nil, !m.steps.isEmpty else { return nil }
+            return m
+        }
+
+        private func chosenStepMethodCard(_ m: ImprovementMethod) -> some View {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "list.number")
+                    Text("\(m.title) の手順")
+                        .font(.system(size: 15, weight: .bold))
+                    Spacer()
+                    Text("タイマーなし")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.5))
+                }
+                .foregroundStyle(.white)
+                ForEach(Array(m.steps.enumerated()), id: \.offset) { i, stepText in
+                    Text("\(i + 1). \(stepText)")
+                        .font(.system(size: 14))
+                        .foregroundStyle(.white.opacity(0.88))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Text("ゆっくり試してみてね。呼吸法・パズル・ツボ押しで整えたいときは、下から選んで「開始」を押してね。")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.cyan.opacity(0.8))
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color.cyan.opacity(0.08))
+                .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.cyan.opacity(0.6), lineWidth: 1.2)))
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("guide_chosen_step_method")
         }
 
         /// AI 相談で利用者が選んだ方法を、選んだ状態にする（開始は本人が「開始」を押す。2026-11-24）
@@ -1093,7 +1140,7 @@ struct GuideFlowView: View {
                             Text(category.title)
                                 .font(.system(size: 16, weight: .bold))
                                 .foregroundStyle(.white)
-                            if category == recommendedCategory {
+                            if category == badgeCategory {
                                 Text("おすすめ")
                                     .font(.system(size: 9, weight: .bold))
                                     .foregroundStyle(.black)
@@ -2087,6 +2134,15 @@ struct GuideFlowView: View {
             }
         }
 
+        /// 「おすすめ」の印を付ける種類。AI 相談で選んだ方法があればそれに合わせる（手順の方法なら種類には付けない）
+        private var badgeCategory: ImprovementCategory? {
+            if let m = chosenMethod {
+                if let ex = m.interactiveExercise { return ex == .slidePuzzle ? .puzzle : .acupressure }
+                return m.guideExercise != nil ? .breathing : nil
+            }
+            return recommendedCategory
+        }
+
         /// 上部の「〜がおすすめ」
         private var recommendedHeadline: String {
             if let m = chosenMethod { return m.title }
@@ -2095,6 +2151,7 @@ struct GuideFlowView: View {
         }
 
         private var recommendedExercise: GuideExercise? {
+            if let ex = chosenMethod?.guideExercise { return ex }   // AI 相談で選んだ呼吸法
             if let ex = methodRecommendations.compactMap({ $0.method.guideExercise }).first { return ex }
             if recentMemory?.checkIn?.body?.value.contains(.shallowBreath) == true { return .breathing214 }
             if guideHeartRateNumeric > 0 {

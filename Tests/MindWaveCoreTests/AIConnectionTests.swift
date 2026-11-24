@@ -53,7 +53,43 @@ enum AIConnectionTests {
             T.expectEqual(ChatAIProposal.validated(nil), .empty, "古いサーバー（構造化なし）")
         }
 
+        T.test("2026-11-25 再監査: 数値だけでなく、病名・服薬・名前・住所・年齢・URL・施設名も伏せる。ふつうの言葉は残す") {
+            let r = OutboundTextGuard.redact("田中さんと面接。うつ病で通院中、睡眠薬を飲んでる。東京都新宿区の20歳。https://example.com 山田病院")
+            for x in ["田中", "うつ病", "通院", "睡眠薬", "新宿", "20歳", "example.com", "山田病院"] { T.expect(!r.text.contains(x), "\(x) を伏せる: \(r.text)") }
+            T.expect(r.text.contains("面接"), "予定は残す")
+            T.expectEqual(OutboundTextGuard.redact("お母さんに話した。担任の先生も来る。昨日はあまり眠れなかった").text,
+                          "お母さんに話した。担任の先生も来る。昨日はあまり眠れなかった", "家族・役割の言葉はそのまま")
+        }
+
+        T.test("改善方法の照合: AI が勧められる方法はすべてアプリで実行・表示できる（呼吸・パズル・ツボ押し・手順の方法）") {
+            for m in ImprovementMethod.allCases {
+                let runnable = m.guideExercise != nil || m.interactiveExercise != nil || !m.steps.isEmpty
+                T.expect(runnable, "\(m.rawValue) の行き先がある")
+            }
+            T.expectEqual(ImprovementMethod.allCases.count, 16, "サーバーの IMPROVEMENT_METHODS と同じ 16 種類")
+        }
+
         T.suite("AI 接続 / AI 相談（偽のクライアント）")
+
+        await T.test("AI が勧めた方法がアプリにないときは、別の方法に置き換えない（おすすめを出さない）") {
+            let vm = makeChat(aiClient(result: structured(methods: ["yoga", "aromatherapy"], proposal: "open_improvement")))
+            await vm.submit("気分転換したい")
+            T.expect(vm.latestProposal?.droppedMethods == true, "使わなかった方法がある")
+            T.expect(vm.recommendations.isEmpty, "端末内の規則の方法に置き換えない")
+        }
+
+        await T.test("状況確認の外部AIの同意: 既定はオフ。本人が選んだときだけ変わる") {
+            let store = ChatTextConsentStore(defaults: T.freshDefaults("checkin-consent"))
+            let service = CheckInAIService(consentStore: store, configurationProvider: { config },
+                                           clientFactory: { _ in FakeContextClient.returning(reply: "x", scene: nil) })
+            T.expect(!service.isConsented && service.isServerConfigured, "既定はオフ")
+            T.expect(service.unavailableReason != nil, "同意がなければ端末内")
+            service.setConsented(true)
+            T.expect(service.isConsented && service.unavailableReason == nil, "本人が同意すると使える")
+            service.setConsented(false)
+            T.expect(!service.isConsented, "取り消せる")
+        }
+
 
         await T.test("AI の読み取りで会話の記録を更新し、AI が勧めた方法をおすすめに出す（出どころは AI）。緊張の強さは使わない") {
             var ci = ContextAssistCheckInResultDTO()

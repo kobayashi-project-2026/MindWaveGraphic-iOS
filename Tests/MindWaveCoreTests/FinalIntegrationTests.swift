@@ -78,15 +78,26 @@ enum FinalIntegrationTests {
             T.expect(q.checkIn.declined.contains(.tension), "答えない選択を残す")
         }
 
-        T.test("自由入力で分かった質問は聞き直さない（同じ質問を繰り返さない）") {
+        // 2026-11-25 変更（利用者の指示「本人が答えていない項目を回答済みにしない・推測と本人の発言を区別する」）:
+        // まだ尋ねていない質問について自由入力で話した内容は「推定」として、その質問で選ばれた状態で表示し、本人がタップして確定する。
+        // 以前は回答済みとして質問を飛ばしていた（AI の誤読がそのまま回答になるおそれがあった）
+        T.test("自由入力で分かった、まだ尋ねていない質問は推定として選んでおき、本人のタップで確定する（勝手に回答済みにしない）") {
             var q = CheckInQuestionnaire()
             let r = q.consult("明日面接があって不安", now: now)
             T.expect(!r.answeredCurrent, "睡眠の答えではない")
             T.expectEqual(q.current?.slot, .sleep)
             T.expectEqual(q.checkIn.situation?.value, .interviewExam)
-            T.expectEqual(q.checkIn.emotion?.value, .anxious)
+            T.expectEqual(q.checkIn.situation?.source, .inferred, "推定として記録")
+            T.expect(!q.isAnswered(.situation), "回答済みにしない")
+            T.expect(q.confirmedCheckIn.situation == nil, "AI へ『回答済み』として伝えない")
             for i in [2, 2, 0] { q.answer(optionAt: i, now: now); q.advance() }
-            T.expectEqual(q.current?.slot, .tension, "予定・気持ちは聞き直さず STEP 3.5 へ")
+            T.expectEqual(q.current?.slot, .situation, "飛ばさずに表示する")
+            T.expect(q.currentHasInferredSuggestion, "推定が選ばれた状態")
+            T.expectEqual(q.selectedIndex(for: q.current!), 0, "面接・就職活動が選ばれている")
+            q.answer(optionAt: 0, now: now); q.advance()
+            T.expectEqual(q.checkIn.situation?.source, .user, "タップで本人の回答になる")
+            T.expectEqual(q.current?.slot, .emotion)
+            T.expect(q.currentHasInferredSuggestion, "気持ちも推定が選ばれた状態")
         }
 
         T.test("自由入力で今の質問に答えると次へ。最新の発言で訂正") {

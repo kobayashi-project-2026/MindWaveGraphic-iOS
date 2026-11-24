@@ -122,7 +122,10 @@ test("/v1/context-assist step=checkin: 緊張の強さを AI に決めさせな�
   assert.equal(result.result.tension_candidate, null);
   assert.ok(!JSON.stringify(calls[0]?.body.input).includes("110"));
   const body = buildContextResponsesRequest(checkinRequest("こんにちは"), { model: "m", maxOutputTokens: 500 });
-  assert.ok(String(body.instructions).includes("step が checkin"));
+  // 2026-11-25: step=checkin は専用の短い指示とスキーマ（緊張の強さの項目なし）
+  assert.equal((body.text as { format: { name: string } }).format.name, "mokorin_checkin");
+  assert.ok(String(body.instructions).includes("状況確認"));
+  assert.ok(!JSON.stringify(body.text).includes("tension"), "スキーマに緊張の強さがない");
   assert.equal(body.store, false);
 });
 
@@ -137,4 +140,27 @@ test("/v1/chat の推論: 既定は none（出力上限を推論で使い切ら�
     assert.equal(res.status, 200);
     assert.deepEqual(calls[0]?.body.reasoning, expected);
   }
+});
+
+test("2026-11-25 再監査: 病名・服薬・名前・住所・年齢・URL・施設名も伏せる。家族・役割の言葉は残す", () => {
+  const r = redactOutboundText("田中さんと面接。うつ病で通院中、睡眠薬を飲んでる。東京都新宿区の20歳。https://example.com 山田病院");
+  for (const x of ["田中", "うつ病", "通院", "睡眠薬", "新宿", "20歳", "example.com", "山田病院"]) assert.ok(!r.text.includes(x), `${x}: ${r.text}`);
+  assert.ok(r.text.includes("面接"));
+  const keep = "お母さんに話した。担任の先生も来る。昨日はあまり眠れなかった";
+  assert.equal(redactOutboundText(keep).text, keep);
+});
+
+test("step=checkin の専用スキーマ: 緊張の強さの項目がなく、未知の値は使わない", async () => {
+  const fake: typeof fetch = (async () => Response.json(responsesApiBody(JSON.stringify({
+    reply: "ゆっくり休めなかったのはしんどいね。だいたい何時間くらい眠れた？", answered_current: false,
+    check_in: { sleep: null, activity: null, condition: null, situation: "party", timing: null, emotion: null, causes: [], body_signals: [], support: null },
+    emotion: "calm", action: "nod",
+  }), "gpt-6-luna"))) as typeof fetch;
+  const r = await generateContextAssist(checkinRequest("昨日はあまり眠れなかった"), {
+    apiKey: "sk-test", model: "m", baseUrl: "https://x.test", timeoutMs: 200, maxOutputTokens: 500, fetchImpl: fake,
+  });
+  assert.equal(r.result.check_in.sleep, null);
+  assert.equal(r.result.check_in.situation, null, "未知の値は使わない");
+  assert.equal(r.result.check_in.tension_level, null);
+  assert.equal(r.result.needs_clarification, true);
 });

@@ -53,6 +53,13 @@ final class CheckInAIService {
         self.clientFactory = clientFactory
     }
 
+    /// サーバーが設定済みか（未設定なら同意の案内も出さない）
+    var isServerConfigured: Bool { configurationProvider() != nil }
+    /// 外部 AI への文章送信に同意しているか（AI 相談・設定と共通。既定は未同意）
+    var isConsented: Bool { consentStore.isConsented }
+    /// 本人が同意・取り消しを選んだときだけ呼ぶ（自動では変えない）
+    func setConsented(_ consented: Bool) { consentStore.setConsented(consented) }
+
     /// 外部 AI を使えない理由（nil = 使える）
     var unavailableReason: String? {
         if configurationProvider() == nil { return "サーバーが未設定のため端末内で応答しています" }
@@ -67,7 +74,8 @@ final class CheckInAIService {
         let redacted = OutboundTextGuard.redact(String(text.prefix(300))).text
         var messages = history.suffix(10).map { $0 }
         messages.append(ChatMessageDTO(role: .user, content: redacted))
-        var checkIn = ContextAssistCheckInDTO(questionnaire.checkIn)
+        // 「回答済み」として伝えるのは本人が答えた内容だけ（推定は含めない）
+        var checkIn = ContextAssistCheckInDTO(questionnaire.confirmedCheckIn)
         checkIn.tensionLevel = nil   // 緊張の強さ（3 択）は AI に渡さない・決めさせない
         let request = ContextAssistRequestDTO(
             requestId: UUID(), conversationId: conversationId, step: .checkin, messages: messages,

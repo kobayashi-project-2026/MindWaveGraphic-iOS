@@ -164,6 +164,8 @@ final class ChatViewModel: ObservableObject {
     /// 改善方法の推薦（最大 2 つ）。直近の AI の返答が方法を勧めていればそれを、なければ端末内の規則で選ぶ
     var recommendations: [MethodRecommendation] {
         if needsHelpGuidance { return [] }
+        // AI が勧めた方法がアプリにないときは、別の方法へ勝手に置き換えない（何も出さない。2026-11-25）
+        if let p = latestProposal, p.methods.isEmpty, p.droppedMethods { return [] }
         let rules = ChatCheckInSummary.hasAnyInfo(learned) ? MokorinMethodAdvisor.recommend(learned) : []
         if let ai = latestProposal?.methods, !ai.isEmpty {
             return ai.map { m in
