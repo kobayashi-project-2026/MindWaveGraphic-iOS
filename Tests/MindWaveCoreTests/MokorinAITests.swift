@@ -239,6 +239,10 @@ enum MokorinAITests {
             let vm = MokorinTests.localVM()
             await vm.submit("少し緊張してる")
             await vm.submit("もう測りたい")
+            // 2026-11-24 統合: 気持ち（STEP 3）が分かったあとは、急性緊張スコアの Q0 のため STEP 3.5 を先に聞く（ne241223-rgb e60c8d4 の仕様）
+            T.expectEqual(vm.askedSlot, .tension, "3.5 は飛ばさない")
+            vm.answer(options: [.acuteTension(.slight)])
+            await vm.submit("もう測りたい")
             T.expectEqual(vm.step, .review)
             T.expect(vm.messages.last?.text.contains("測定") == true, "summary")
             await vm.submit("今日は測りたくない")

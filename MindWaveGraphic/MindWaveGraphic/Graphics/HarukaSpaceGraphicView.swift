@@ -14,6 +14,13 @@
 // - 視差効果を減らす（Reduce Motion）が ON のときは、星の速さを抑え、雷は点滅させずに薄く表示し、画面のフラッシュを出さない
 // - 星の色と中心の光をスコアに合わせて変える（低い: 青白い / 中: 白 / 高い: 暖色）。中心の光は既存グラフィックの考え方を残したもの
 //
+//
+// 2026-11-24 追加（元: 014d590「Update spaceship state graphic effects」2026-11-21 23:52 の ContentView）:
+// - 背景の色: スコア 30 以下 = 青 / 60 以下 = 黒 / 60 超 = 赤（1 秒かけて変わる。元の式）。未計測は黒
+// - 赤い重ね: スコア 60 超で min((スコア − 60) / 40 × 0.3, 0.3) の不透明度（元の式）
+// - 揺れ: スコア 80 以上で もこりんの座席を左右 4pt（sin(時刻 × 35)。元の式）。コックピットの 8pt の揺れはホームの窓枠で行う
+//   （HarukaCockpitShake）。視差効果を減らす（Reduce Motion）が ON のときは揺らさない
+//
 // データの取得・計算はしない（GraphicInput と表示用の状態だけを受け取る。Graphics/README.md の決まり）。
 
 import SwiftUI
@@ -58,7 +65,8 @@ struct HarukaSpaceGraphicView: View {
     var body: some View {
         GeometryReader { geo in
             ZStack {
-                Color.black
+                backgroundColor
+                    .animation(.easeInOut(duration: 1.0), value: score)
 
                 HarukaStarfieldCanvas(score: score, confidence: input.confidence,
                                       standby: isStandby, reduceMotion: reduceMotion)
@@ -68,10 +76,17 @@ struct HarukaSpaceGraphicView: View {
                 }
 
                 // もこりんの座席（元の位置: 幅 0.7・高さ 0.8。ホームでは下部をダッシュボードが覆うため少し上げる）
-                HarukaMocorinSeatView(pose: mokorinPose)
-                    .scaleEffect(min(1.1, max(0.8, geo.size.width / 393)))
-                    .position(x: geo.size.width * 0.74, y: geo.size.height * 0.70)
-                    .accessibilityHidden(true)
+                HarukaShake(active: shakes, amplitude: 4) {
+                    HarukaMocorinSeatView(pose: mokorinPose)
+                        .scaleEffect(min(1.1, max(0.8, geo.size.width / 393)))
+                }
+                .position(x: geo.size.width * 0.74, y: geo.size.height * 0.70)
+                .accessibilityHidden(true)
+
+                // 赤い重ね（元: ContentView の Color.red.opacity(redOverlayOpacity)）
+                Color.red
+                    .opacity(redOverlayOpacity)
+                    .animation(.easeInOut(duration: 1.0), value: score)
             }
             .clipped()
         }
@@ -79,6 +94,23 @@ struct HarukaSpaceGraphicView: View {
         .accessibilityElement()
         .accessibilityLabel(accessibilityText)
     }
+
+    /// 元の式: 30 以下 青 / 60 以下 黒 / それ以上 赤。未計測は黒
+    private var backgroundColor: Color {
+        if isStandby { return .black }
+        if score <= 30 { return .blue }
+        if score <= 60 { return .black }
+        return .red
+    }
+
+    /// 元の式: 60 以下 0、60 超で (score − 60) / 40 × 0.3（最大 0.3）
+    private var redOverlayOpacity: Double {
+        guard !isStandby, score > 60 else { return 0 }
+        return min((score - 60) / 40 * 0.3, 0.3)
+    }
+
+    /// 元の条件: スコア 80 以上で揺れる（Reduce Motion・未計測では揺らさない）
+    private var shakes: Bool { !isStandby && !reduceMotion && score >= 80 }
 
     private var mokorinPose: MokorinPose {
         if isStandby { return MokorinPose(emotion: .sleepy) }
@@ -91,6 +123,22 @@ struct HarukaSpaceGraphicView: View {
         case .underAroused: return "宇宙のグラフィック。星がゆっくり流れている"
         case .optimalTension: return "宇宙のグラフィック。星と隕石が流れている"
         case .overTense: return "宇宙のグラフィック。星が速く流れ、雷が光っている"
+        }
+    }
+}
+
+// MARK: - 揺れ（元: ContentView の TimelineView ＋ sin(時刻 × 35) × 振れ幅）
+
+/// active のときだけ左右に揺らす（30fps。止まっているときは TimelineView を一時停止する）
+struct HarukaShake<Content: View>: View {
+    let active: Bool
+    let amplitude: CGFloat
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1.0 / 30.0, paused: !active)) { timeline in
+            content()
+                .offset(x: active ? CGFloat(sin(timeline.date.timeIntervalSinceReferenceDate * 35)) * amplitude : 0)
         }
     }
 }

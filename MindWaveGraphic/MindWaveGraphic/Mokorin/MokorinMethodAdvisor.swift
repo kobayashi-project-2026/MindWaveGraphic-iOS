@@ -82,7 +82,7 @@ nonisolated enum MokorinMethodAdvisor {
         let tenseBody = c.body?.value.contains(.tenseMuscles) == true
         let support = c.support?.value
         let emotion = c.emotion?.value
-        let tension = c.tension?.value ?? -1
+        let tension = c.effectiveTension ?? -1
         let situation = c.situation?.value
         let causes = c.causes?.value ?? []
         var picks: [MethodRecommendation] = []

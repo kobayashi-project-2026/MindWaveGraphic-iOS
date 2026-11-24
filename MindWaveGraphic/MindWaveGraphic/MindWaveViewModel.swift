@@ -298,6 +298,13 @@ final class MindWaveViewModel: ObservableObject {
 
     func finishAcuteSession() { stopLiveMonitoring() }
 
+    /// 利用者の切り替え（タイトルへ戻る）で、前の人の急性スコアをホームに残さない（統合 2026-11-24）
+    func clearAcuteResult() {
+        stopLiveMonitoring()
+        acuteResult = nil
+        reevaluateActiveSource(now: Date())
+    }
+
     func pauseAcuteCorrectionForExercise() {
         acuteEngine.pauseForExercise()
         refreshAcuteScore(now: Date())

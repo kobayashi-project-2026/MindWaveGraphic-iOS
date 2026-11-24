@@ -241,7 +241,9 @@ nonisolated enum MokorinScript {
         if let s = c.situation?.value, s != .other, s != .restless {
             parts.append(timingPrefix(c.timing?.value, note: c.situationNote) + eventNoun(s, note: c.situationNote) + "の前")
         }
-        if let t = c.tension?.value { parts.append("緊張は\(t)くらい") }
+        if let a = c.acuteTension?.value, c.acuteQ0 != nil {
+            parts.append("緊張やストレスは「\(a.label)」")
+        } else if let t = c.tension?.value { parts.append("緊張は\(t)くらい") }
         let head = parts.isEmpty ? "ありがとう、よく分かったよ。" : "ありがとう。" + parts.joined(separator: "で、") + "なんだね。"
         guard let first = recommendations.first else {
             return head + "今は特に何もしなくても大丈夫そう。測定してみようか？"

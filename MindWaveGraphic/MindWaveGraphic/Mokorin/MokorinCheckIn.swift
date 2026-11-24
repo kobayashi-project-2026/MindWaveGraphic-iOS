@@ -340,6 +340,13 @@ nonisolated struct MokorinCheckIn: Equatable, Sendable {
         guard let acuteTension, acuteTension.source == .user else { return nil }
         return acuteTension.value.q0
     }
+
+    /// おすすめ・まとめ・結果の「緊張（本人）」・AI への補足が使う、本人の緊張の強さ（0〜100）。
+    /// STEP 3.5 の選択があれば急性式の初期値 S(0) = 10 × Q0（17 / 50 / 83）、なければ旧 0〜100 の回答。
+    /// tension（旧回答）自体は書き換えない（統合 2026-11-24）
+    var effectiveTension: Int? {
+        acuteQ0.map { Int(($0 * 10).rounded()) } ?? tension?.value
+    }
     var causes: CheckInValue<Set<WorryCause>>?
     var body: CheckInValue<Set<BodySignal>>?
     var support: CheckInValue<SupportWish>?

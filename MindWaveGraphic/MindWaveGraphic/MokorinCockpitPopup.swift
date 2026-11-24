@@ -196,6 +196,8 @@ private struct BubbleTailBorderShape: Shape {
 /// 過緊張時に画面上部へ降りてくる通知バナー
 struct HyperTensionTopBanner: View {
     let isVisible: Bool
+    /// 表示する文言（既定は PR #5 の文言。試作スコアのときはホームが参考値である旨の文言を渡す）
+    var message: String = "過緊張状態を検知しました — 「整える」で落ち着こう"
     let onTapGuide: () -> Void
 
     var body: some View {
@@ -206,10 +208,11 @@ struct HyperTensionTopBanner: View {
                         .font(.system(size: 13, weight: .bold))
                         .foregroundStyle(MindWaveCyberTheme.orange)
 
-                    Text("過緊張状態を検知しました — 「整える」で落ち着こう")
+                    Text(message)
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(.white)
                         .lineLimit(1)
+                        .minimumScaleFactor(0.8)
 
                     Image(systemName: "chevron.right")
                         .font(.system(size: 10, weight: .bold))

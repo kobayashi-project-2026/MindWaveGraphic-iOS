@@ -22,6 +22,7 @@ struct HomeView: View {
     @Binding var selectedTab: Int
 
     @State private var showStatusDetail     = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var showAcuteStart       = false
     @State private var openAcuteCheckInAfterDismiss = false
     /// 緊張の高まりの知らせ（状態が高い緊張に変わったときだけ数秒表示）
@@ -128,16 +129,21 @@ struct HomeView: View {
         return .unmeasured
     }
 
+    /// 宇宙グラフィックの窓枠の揺れ（元の条件: スコア 80 以上。未計測・Reduce Motion では揺らさない）
+    private var cockpitShakes: Bool {
+        GraphicStyle.current == .haruka && graphicDataStatus != .unmeasured && !reduceMotion && displayInput.score >= 80
+    }
+
     /// 表示中のスコアから決めた状態（グラフィックの色と一致させる）
     private var displayState: MindState { MindState.from(score: displayInput.score) }
 
-    /// 旧ポップアップは明示的なMock検証に限定する。
+    /// PR #5（ne241033-znt）のもこりんのポップアップを出すか。
+    /// 急性緊張スコア（実測の試作スコア）があるときに出す。デモ値では出さない（DEBUG の MW_EDGE_GUIDE_DEMO=1 は検証用）
     private var edgeGuideActive: Bool {
         #if DEBUG
         if viewModel.isMockMode, ProcessInfo.processInfo.environment["MW_EDGE_GUIDE_DEMO"] == "1" { return true }
         #endif
-        // 旧ポップアップの確定的な状態文言は実測の試作スコアに適用しない。
-        return false
+        return !viewModel.isMockMode && viewModel.acuteResult != nil
     }
 
     private var scoreIntensity: Double { min(max(displayInput.score / 100.0, 0), 1) }
@@ -176,8 +182,10 @@ struct HomeView: View {
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
 
-                // 3. コックピット窓枠 (ほぼ黒)
-                CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+                // 3. コックピット窓枠 (ほぼ黒)。宇宙グラフィック（HarukaSasaki-bit さん・014d590）ではスコア 80 以上で左右 8pt 揺れる
+                HarukaShake(active: cockpitShakes, amplitude: 8) {
+                    CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+                }
                     .frame(height: graphicH)
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
@@ -223,24 +231,18 @@ struct HomeView: View {
                 // 6. ヘッダー ＋ 過緊張時の上部通知バナー（PR #5）＋ 改善途中（全体UI 24〜25 ページ）。医学的な警告ではない
                 VStack(spacing: 10) {
                     headerBar
-                    if viewModel.isMockMode {
-                        HyperTensionTopBanner(isVisible: isHyperTensionState) {
-                            withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
-                                selectedTab = 1
-                            }
+                    // PR #5（ne241033-znt）のバナーを使う。急性緊張スコア（ne241223-rgb・試作）のときは参考値と分かる文言にする
+                    HyperTensionTopBanner(
+                        isVisible: isHyperTensionState,
+                        message: viewModel.acuteResult != nil && !viewModel.isMockMode
+                            ? "緊張が高めのようです（試作スコア・参考値）— 「整える」で落ち着こう"
+                            : "過緊張状態を検知しました — 「整える」で落ち着こう"
+                    ) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
+                            selectedTab = 1
                         }
-                        .accessibilityIdentifier("tension_banner")
-                    } else if isHyperTensionState {
-                        Button { selectedTab = 1 } label: {
-                            Label("スコアは参考値です。「整える」を開く", systemImage: "wind")
-                                .font(.system(size: 12, weight: .medium))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 14).padding(.vertical, 8)
-                                .background(Capsule().fill(Color.black.opacity(0.7)))
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityIdentifier("tension_banner")
                     }
+                    .accessibilityIdentifier("tension_banner")
                     if let p = flowState.pendingImprovement {
                         Button { selectedTab = 1 } label: {
                             Text("改善途中（\(p.exercise.title)・残り\(p.remainingSeconds / 60):\(String(format: "%02d", p.remainingSeconds % 60))）  再開 ›")
@@ -287,6 +289,15 @@ struct HomeView: View {
             withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
                 buttonPulse = true
             }
+            #if DEBUG
+            // シミュレーター検証用: MW_MOCK_SCORE=<0〜100> でデモ値（Mock）を表示する。
+            // 2026-11-24 の統合で起動時のデモ表示がなくなったため（急性緊張スコア ne241223-rgb）、グラフィックの確認に使う
+            if let s = ProcessInfo.processInfo.environment["MW_MOCK_SCORE"], let v = Double(s),
+               !viewModel.isMockMode, !viewModel.isAcuteSessionRunning {
+                viewModel.mockScore = min(100, max(0, v))
+                viewModel.setMockMode(true)
+            }
+            #endif
         }
         .sheet(isPresented: $showAcuteStart, onDismiss: {
             if openAcuteCheckInAfterDismiss {

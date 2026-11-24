@@ -345,6 +345,15 @@ extension PrototypeScoreTests {
             T.expectEqual(vm.graphicInput.score, 0)
             T.expectEqual(vm.acuteResult?.status, .exerciseExcluded)
         }
+        T.test("統合 2026-11-24: タイトルへ戻ると前の人の急性スコアを消し、未計測の表示に戻す") {
+            let vm = makeVM("clear")
+            T.expect(vm.beginAcuteSession(tensionRating: 5, exercisedRecently: true), "開始")
+            T.expectEqual(vm.graphicInput.score, 50)
+            vm.clearAcuteResult()
+            T.expect(vm.acuteResult == nil && !vm.isAcuteSessionRunning, "結果とセッションを消す")
+            T.expectEqual(vm.activeDataSource, .unavailable)
+            T.expectEqual(vm.graphicInput, .neutral)
+        }
         T.test("開始前からWatchライブ受信中ならHK先着でライブ経路を奪わない") {
             let vm = makeVM("watch-priority")
             defer { vm.finishAcuteSession() }

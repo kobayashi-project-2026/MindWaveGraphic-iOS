@@ -36,7 +36,7 @@ nonisolated struct ContextAssistCheckInDTO: Codable, Equatable, Sendable {
         situation = c.situation?.value.rawValue
         timing = c.timing?.value.rawValue
         emotion = c.emotion?.value.rawValue
-        tensionLevel = c.tension?.value
+        tensionLevel = c.effectiveTension
         causes = (c.causes?.value ?? []).map(\.rawValue).sorted()
         bodySignals = (c.body?.value ?? []).map(\.rawValue).sorted()
         support = c.support?.value.rawValue

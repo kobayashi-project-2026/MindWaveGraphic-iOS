@@ -30,9 +30,10 @@ struct GuideFlowView: View {
 
     // MARK: - custom init
 
-/// 途中でやめた改善から再開する（全体UI 25 ページ）
+    /// 途中でやめた改善から再開する（全体UI 25 ページ）
     private let resume: PendingImprovement?
 
+    /// 2026-11-21 ne241033-znt（PR #13）: 場面の選択画面は通らず、方法の選択から始める（場面の既定は「その他」）
     init(selectedTab: Binding<Int>, initialScene: MeasurementScene? = nil, resume: PendingImprovement? = nil) {
         _selectedTab   = selectedTab
         self.resume    = resume
@@ -46,34 +47,37 @@ struct GuideFlowView: View {
         }
         #if DEBUG
         if ProcessInfo.processInfo.environment["GUIDE_PHASE"] == "session" {
-                    _step                   = State(initialValue: .session)
-                    _selectedScene          = State(initialValue: .interview)
-                    _selectedExercise       = State(initialValue: .breathing478)
-                    _sessionElapsed         = State(initialValue: 60)
-                    _sessionDurationSeconds = State(initialValue: 60)
-                }
-            #endif
+            _step                   = State(initialValue: .session)
+            _selectedScene          = State(initialValue: .interview)
+            _selectedExercise       = State(initialValue: .breathing478)
+            _sessionElapsed         = State(initialValue: 60)
+            _sessionDurationSeconds = State(initialValue: 60)
         }
+        #endif
+    }
 
-        // MARK: - Flow State
+    // MARK: - Flow State
 
-        @State private var step:                RegulationFlowStep = .exerciseSelection
-        @State private var selectedScene:       MeasurementScene?  = .other
-        @State private var selectedExercise:    GuideExercise?     = nil
+    @State private var step:                RegulationFlowStep = .exerciseSelection
+    @State private var selectedScene:       MeasurementScene?  = .other
+    @State private var selectedExercise:    GuideExercise?     = nil
 
-        /// 呼吸後に十分整わなかったかどうかを判定
-        private var needsRetryOptions: Bool {
-            // 1. 体感選択（「呼吸後の体感（任意）」）で下の2つが選ばれた場合
-            if let afterReport = selfReportAfter {
-                let index = SelfReportLevel.allCases.firstIndex(of: afterReport) ?? 0
-                return index >= 2 // 4択のうち後半2つ（「あまり変わらない」「まだ緊張している」側）ならtrue
-            }
-            // 2. 計測スコアがある場合（ガイド後スコアが下がっていない、または過緊張のまま）
-            if let before = beforeSnapshot, let after = afterSnapshot {
-                return after.score >= before.score || after.state == .overTense
-            }
-            return false
+    /// 呼吸後に十分整わなかったかどうか（PR #13。結果画面の下部に「もう一度やる / 別の方法を試す」を出す）
+    private var needsRetryOptions: Bool {
+        // 1. 呼吸後の体感（任意）で「かなり緊張」「強い緊張」が選ばれた
+        if let afterReport = selfReportAfter {
+            return afterReport.rawValue >= SelfReportLevel.significantTension.rawValue
         }
+        // 2. 前後とも実測のスコアがある（下がっていない、または高い緊張のまま）。
+        //    未計測（中立値 50 同士）やデモ値では判定しない（統合時の修正 2026-11-24）
+        if let before = beforeSnapshot, let after = afterSnapshot,
+           !before.isMockData, !after.isMockData,
+           before.dataSource != nil, before.dataSource != .unavailable,
+           after.dataSource != nil, after.dataSource != .unavailable {
+            return after.score >= before.score || after.state == .overTense
+        }
+        return false
+    }
     @State private var sessionDurationSeconds: Int             = 60
     @State private var beforeSnapshot:      GuideSnapshot?     = nil
     @State private var afterSnapshot:       GuideSnapshot?     = nil
@@ -125,7 +129,7 @@ struct GuideFlowView: View {
             
             VStack(spacing: 0) {
                 // ── 固定トップバー
-flowTopBar
+                flowTopBar
                     .padding(.horizontal, 20)
                     .padding(.top, 10)
                     .padding(.bottom, 8)
@@ -180,7 +184,8 @@ flowTopBar
         }
         // ── 固定ボトムCTA（safeAreaInset → ホームインジケーター上に確実配置）
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if step == .sceneSelection || step == .exerciseSelection {
+            // 結果画面は「整わなかった」ときだけ PR #13 の選択肢を下部に出す
+            if step == .sceneSelection || step == .exerciseSelection || (step == .result && needsRetryOptions) {
                 VStack(spacing: 0) {
                     ctaSummaryAndAction
                         .padding(.horizontal, 20)
@@ -581,7 +586,7 @@ flowTopBar
 
     // MARK: - Fixed Bottom CTA（ボタン本体のみ）
 
-@ViewBuilder
+    @ViewBuilder
     private var fixedBottomCTA: some View {
         switch step {
         case .exerciseSelection:
@@ -607,109 +612,104 @@ flowTopBar
                 }
                 .buttonStyle(.plain)
                 .disabled(selectedExercise == nil)
-Button {
-                startSession()
-            } label: {
-                ctaLabel(
-                    text: "セッション開始",
-                    icon: "play.fill",
-                    enabled: selectedExercise != nil
-                )
-            }
-            .buttonStyle(.plain)
-            .disabled(selectedExercise == nil)
 
-            Button { showMokorinTalk = true } label: {
-                Text("AI相談")
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(Color.cyan.opacity(0.9))
-                    .padding(.horizontal, 14).padding(.vertical, 17)
-                    .background(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.cyan.opacity(0.5), lineWidth: 0.8))
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("guide_select_ai_consult")
-        }
-            case .result:
-                VStack(spacing: 10) {
-                    // 整わなかった時の選択肢UI（もう一度やる / 別の方法を試す）
-                    if needsRetryOptions {
-                        VStack(spacing: 8) {
-                            HStack(spacing: 6) {
-                                Image(systemName: "sparkles")
-                                    .font(.system(size: 10))
-                                Text("まだ緊張が残っているようです。続けますか？")
-                                    .font(.system(size: 11, weight: .medium))
-                            }
-                            .foregroundStyle(Color.cyan.opacity(0.85))
-
-                            HStack(spacing: 10) {
-                                // ① もう一度やる
-                                Button {
-                                    selfReportAfter = nil
-                                    afterSnapshot = nil
-                                    startSession()
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "arrow.counterclockwise")
-                                        Text("もう一度やる")
-                                    }
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(.white)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(Color.white.opacity(0.08))
-                                            .overlay(
-                                                RoundedRectangle(cornerRadius: 12)
-                                                    .strokeBorder(Color.cyan.opacity(0.45), lineWidth: 1)
-                                            )
-                                    )
-                                }
-                                .buttonStyle(.plain)
-
-                                // ② 別の方法を試す（次の方法へ）
-                                Button {
-                                    selfReportAfter = nil
-                                    afterSnapshot = nil
-                                    selectedExercise = nil
-                                    withAnimation(.easeInOut(duration: 0.2)) {
-                                        step = .exerciseSelection
-                                    }
-                                } label: {
-                                    HStack(spacing: 6) {
-                                        Image(systemName: "arrow.triangle.2.circlepath")
-                                        Text("別の方法を試す")
-                                    }
-                                    .font(.system(size: 13, weight: .bold))
-                                    .foregroundStyle(.black)
-                                    .frame(maxWidth: .infinity)
-                                    .padding(.vertical, 12)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 12)
-                                            .fill(Color.cyan)
-                                    )
-                                }
-                                .buttonStyle(.plain)
-                            }
-                        }
-                        .padding(12)
-                        .background(
-                            RoundedRectangle(cornerRadius: 14)
-                                .fill(Color.cyan.opacity(0.06))
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 14)
-                                        .strokeBorder(Color.cyan.opacity(0.2), lineWidth: 0.8)
-                                )
-                        )
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                    }
+                Button { showMokorinTalk = true } label: {
+                    Text("AI相談")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(Color.cyan.opacity(0.9))
+                        .padding(.horizontal, 14).padding(.vertical, 17)
+                        .background(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.cyan.opacity(0.5), lineWidth: 0.8))
                 }
-
-            default:
-                EmptyView()
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("guide_select_ai_consult")
             }
+
+        case .result:
+            VStack(spacing: 10) {
+                // 整わなかった時の選択肢UI（もう一度やる / 別の方法を試す）
+                if needsRetryOptions {
+                    VStack(spacing: 8) {
+                        HStack(spacing: 6) {
+                            Image(systemName: "sparkles")
+                                .font(.system(size: 10))
+                            Text("まだ緊張が残っているようです。続けますか？")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(Color.cyan.opacity(0.85))
+
+                        HStack(spacing: 10) {
+                            // ① もう一度やる（同じ方法。結果画面の「もう一度実施する」と同じ初期化）
+                            Button {
+                                reflectionAnswer = nil
+                                subjectiveAfter = nil
+                                resetForNewSession()
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.counterclockwise")
+                                    Text("もう一度やる")
+                                }
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.white)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color.white.opacity(0.08))
+                                        .overlay(
+                                            RoundedRectangle(cornerRadius: 12)
+                                                .strokeBorder(Color.cyan.opacity(0.45), lineWidth: 1)
+                                        )
+                                )
+                            }
+                            .buttonStyle(.plain)
+
+                            // ② 別の方法を試す（次の方法へ）
+                            Button {
+                                remoteInsightTask?.cancel()
+                                selfReportAfter = nil
+                                afterSnapshot = nil
+                                aiFeedbackResult = nil
+                                latestAIInsight = nil
+                                reflectionAnswer = nil
+                                subjectiveAfter = nil
+                                selectedExercise = nil
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    step = .exerciseSelection
+                                }
+                            } label: {
+                                HStack(spacing: 6) {
+                                    Image(systemName: "arrow.triangle.2.circlepath")
+                                    Text("別の方法を試す")
+                                }
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(.black)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 12)
+                                .background(
+                                    RoundedRectangle(cornerRadius: 12)
+                                        .fill(Color.cyan)
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .padding(12)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color.cyan.opacity(0.06))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 14)
+                                    .strokeBorder(Color.cyan.opacity(0.2), lineWidth: 0.8)
+                            )
+                    )
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+                }
+            }
+
+        default:
+            EmptyView()
         }
+    }
 
     private func ctaLabel(text: String, icon: String, enabled: Bool) -> some View {
         HStack(spacing: 8) {
@@ -1783,7 +1783,8 @@ Button {
 
                 Color.clear.frame(height: 1).id("result_reflection")
                 // ── 本人の緊張の評価（前後）と試作スコア（主観評価＋HR・SDNN。検証用の表示）
-                if let result = prototypeResult {
+                // 急性緊張スコア（ne241223-rgb）で計測したときは、旧試作式のパネルを並べない（式が 2 つ並ぶため）
+                if let result = prototypeResult, viewModel.acuteResult == nil {
                     PrototypeScorePanel(s0: subjectiveBefore, s0After: $subjectiveAfter, result: result,
                                         usesDemoData: (beforeSnapshot?.isMockData ?? false) || (afterSnapshot?.isMockData ?? false))
                 }
@@ -2020,7 +2021,7 @@ Button {
         step = .result
     }
 
-private func saveWithMemo(_ memo: String) {
+    private func saveWithMemo(_ memo: String) {
         guard let before = beforeSnapshot,
               let exercise = selectedExercise else { return }
         let scene = selectedScene ?? .other
@@ -2146,7 +2147,7 @@ private func saveWithMemo(_ memo: String) {
 
     /// 本人の緊張の評価（試作スコアの S0）: 会話で聞いた強さ、なければ体感入力から
     private var subjectiveBefore: Int? {
-        recentMemory?.checkIn?.tension?.value ?? SubjectiveScale.from(selfReportBefore)
+        recentMemory?.checkIn?.effectiveTension ?? SubjectiveScale.from(selfReportBefore)
     }
 
     private var prototypeResult: PrototypeTensionResult? {

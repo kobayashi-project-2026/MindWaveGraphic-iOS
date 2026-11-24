@@ -177,6 +177,27 @@ enum MokorinCheckInTests {
             T.expect(vm.checkIn.acuteQ0 == nil, "スキップは欠損")
             T.expect(vm.askedSlot != .tension, "明示スキップなら次へ")
         }
+        T.test("統合 2026-11-24: STEP 3.5 の選択を、おすすめ・まとめ・AI への補足へ 10×Q0 でつなぐ（旧回答は書き換えない）") {
+            var c = MokorinCheckIn()
+            T.expect(c.effectiveTension == nil, "未回答は nil（作らない）")
+            var old = CheckInExtraction(); old.tension = 20
+            c.apply(old, at: now)
+            T.expectEqual(c.effectiveTension, 20, "STEP 3.5 がなければ旧回答")
+            for (choice, expected) in [(AcuteTensionChoice.slight, 17), (.moderate, 50), (.strong, 83)] {
+                c.applyAcuteTension(choice, at: now)
+                T.expectEqual(c.effectiveTension, expected, "S(0) = 10 × Q0: \(choice)")
+                T.expectEqual(c.tension?.value, 20, "旧回答は変えない")
+            }
+            T.expectEqual(ContextAssistCheckInDTO(c).tensionLevel, 83, "AI への補足（0〜100 の整数）")
+            var strong = MokorinCheckIn()
+            strong.applyAcuteTension(.strong, at: now)
+            var e = CheckInExtraction(); e.support = .calmDown
+            strong.apply(e, at: now)
+            let picks = MokorinMethodAdvisor.recommend(strong)
+            T.expect(picks.contains { $0.reason.contains("緊張が強い") }, "「とても強く感じる」は強い緊張としておすすめに反映")
+            let summary = MokorinScript.checkInSummary(strong, recommendations: picks)
+            T.expect(summary.contains("「とても強く感じる」"), "まとめは選んだ言葉で（数値にしない）")
+        }
 
         T.suite("もこりん / 改善方法の推薦（パターン A〜E）")
         T.test("A 緊張が強い: 呼吸＋筋弛緩。息苦しさがあれば息を長く止める方法を推薦しない") {

@@ -644,7 +644,7 @@ final class MokorinContextViewModel: ObservableObject {
             conditionsTouched = true
         }
         if checkIn.isSettled(.body) || checkIn.isSettled(.condition) || checkIn.isSettled(.activity) { hasConditionAnswer = true }
-        if let t = checkIn.tension?.value {
+        if let t = checkIn.effectiveTension {
             subjectiveTension = t < 10 ? .calm : (t < 62 ? .slight : .high)
             hasTensionAnswer = true
         }

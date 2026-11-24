@@ -121,8 +121,11 @@ enum MokorinFlowTests {
             let vm = MokorinTests.remoteVM(client: client)
             vm.tap(.checkIn(.sleep(.h5to7)))
             await vm.submit("明日面接で、かなり緊張してる")
-            T.expectEqual(vm.messages.last?.origin, .openAI(model: "test-model"))
-            T.expectEqual(vm.messages.last?.text, "明日の面接なんだね。今の気持ちに近いのはどれ？", "固定文で上書きしない")
+            // 2026-11-24 統合: 発言から気持ち（STEP 3）が分かったため、次は端末の固定文で STEP 3.5 を聞く
+            // （ne241223-rgb e60c8d4 の仕様: STEP 3.5 では AI が選んだ次の質問を重ねない）。AI の返答文そのままの表示は MokorinTests の外部 AI のテストで確認
+            T.expectEqual(vm.messages.last?.origin, .fixed)
+            T.expectEqual(vm.messages.last?.text, CheckInSlot.tension.question, "STEP 3.5 の質問")
+            T.expectEqual(vm.askedSlot, .tension)
             T.expectEqual(vm.checkIn.tension?.value, 75)
             T.expectEqual(vm.subjectiveTension, .high)
             let req = client.requests.last
