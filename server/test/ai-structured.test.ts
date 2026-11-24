@@ -125,3 +125,16 @@ test("/v1/context-assist step=checkin: 緊張の強さを AI に決めさせな�
   assert.ok(String(body.instructions).includes("step が checkin"));
   assert.equal(body.store, false);
 });
+
+test("/v1/chat の推論: 既定は none（出力上限を推論で使い切らない）。CHAT_REASONING_EFFORT で変更できる", async () => {
+  for (const [env, expected] of [[{ OPENAI_REASONING_EFFORT: "low" }, { effort: "none" }], [{ OPENAI_REASONING_EFFORT: "low", CHAT_REASONING_EFFORT: "low" }, { effort: "low" }], [{}, undefined]] as const) {
+    const calls: StubCall[] = [];
+    const handler = createHandler({ fetchImpl: createStubFetch("ok", calls), log: () => {}, providerName: "openai-stub" });
+    const res = await handler(new Request("https://x.test/v1/chat", {
+      method: "POST", headers: { Authorization: `Bearer ${TOKEN}`, "Content-Type": "application/json" },
+      body: JSON.stringify(chatRequest([{ role: "user", content: "こんにちは" }])),
+    }), { ...ENV, ...env });
+    assert.equal(res.status, 200);
+    assert.deepEqual(calls[0]?.body.reasoning, expected);
+  }
+});

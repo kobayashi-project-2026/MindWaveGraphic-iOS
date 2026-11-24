@@ -41,7 +41,36 @@ const env: Env = {
   RATE_LIMIT_PER_MINUTE: process.env.RATE_LIMIT_PER_MINUTE ?? fileVars.RATE_LIMIT_PER_MINUTE,
   CONTEXT_REASONING_EFFORT: process.env.CONTEXT_REASONING_EFFORT ?? fileVars.CONTEXT_REASONING_EFFORT,
   CONTEXT_MAX_OUTPUT_TOKENS: process.env.CONTEXT_MAX_OUTPUT_TOKENS ?? fileVars.CONTEXT_MAX_OUTPUT_TOKENS,
+  CHAT_REASONING_EFFORT: process.env.CHAT_REASONING_EFFORT ?? fileVars.CHAT_REASONING_EFFORT,
 };
+
+// 実通信の件数の上限（ローカル開発用。2026-11-25）。REAL_REQUEST_BUDGET=N で、OpenAI へ送る件数を N 件までにする。
+// 上限に達したら OpenAI へ送らず 429 を返す（アプリ・スクリプトのどちらから来ても数える）。未設定なら上限なし
+const realBudget = process.env.REAL_REQUEST_BUDGET !== undefined ? Number(process.env.REAL_REQUEST_BUDGET) : null;
+let realSent = 0;
+const usageTotals = { input: 0, output: 0, reasoning: 0 };
+// 料金（gpt-6-luna、100 万トークンあたり USD。公式の料金表 2026-11-24 確認）。キャッシュ入力は考慮しない（上限側）
+const PRICE_INPUT = Number(process.env.PRICE_INPUT ?? 0.10);
+const PRICE_OUTPUT = Number(process.env.PRICE_OUTPUT ?? 0.50);
+const budgetedFetch: typeof fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  if (realBudget !== null && realSent >= realBudget) {
+    console.warn(`[dev-server] 実通信の上限 ${realBudget} 件に達したため OpenAI へ送りません`);
+    return new Response(JSON.stringify({ error: { message: "local budget reached", type: "rate_limit_exceeded" } }), { status: 429 });
+  }
+  realSent += 1;
+  console.warn(`[dev-server] OpenAI へ送信 ${realSent}${realBudget !== null ? `/${realBudget}` : ""} 件目`);
+  return fetch(input, init);
+}) as typeof fetch;
+/** 利用量を合計して表示する（会話本文・キーは出さない。ハンドラーのログは分類とトークン数だけ） */
+function logWithUsage(entry: Record<string, unknown>) {
+  console.log(JSON.stringify(entry));
+  const i = Number(entry.input_tokens ?? 0), o = Number(entry.output_tokens ?? 0), r = Number(entry.reasoning_tokens ?? 0);
+  if (i || o) {
+    usageTotals.input += i; usageTotals.output += o; usageTotals.reasoning += r;
+    const cost = (usageTotals.input * PRICE_INPUT + usageTotals.output * PRICE_OUTPUT) / 1_000_000;
+    console.warn(`[dev-server] 利用量の合計: 入力 ${usageTotals.input} / 出力 ${usageTotals.output}（推論 ${usageTotals.reasoning}）トークン・概算 $${cost.toFixed(6)}`);
+  }
+}
 
 if (useStub) {
   // スタブ時は実キーを使わない（誤って課金リクエストを送らないため）
@@ -56,7 +85,8 @@ if (!env.CLIENT_TOKENS) {
 }
 
 const handler = createHandler({
-  fetchImpl: useStub ? createStubFetch((process.env.STUB_OPENAI_MODE as StubMode) ?? "ok") : undefined,
+  fetchImpl: useStub ? createStubFetch((process.env.STUB_OPENAI_MODE as StubMode) ?? "ok") : budgetedFetch,
+  log: logWithUsage,
   // スタブ時は provider を "openai-stub" にし、アプリ側で「実際のAIではない」と表示させる
   providerName: useStub ? "openai-stub" : "openai",
 });

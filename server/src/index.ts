@@ -39,6 +39,8 @@ export interface Env {
   CONTEXT_REASONING_EFFORT?: string;
   /** 状況整理の出力トークン上限（推論トークンを含む） */
   CONTEXT_MAX_OUTPUT_TOKENS?: string;
+  /** AI 相談（/v1/chat）の推論の深さ。未設定なら、推論モデルのとき none（構造化された短い返答のため。出力上限を推論で使い切らないように。2026-11-25） */
+  CHAT_REASONING_EFFORT?: string;
   /** 会話用モデル（未設定なら OPENAI_MODEL） */
   OPENAI_CHAT_MODEL?: string;
   /** 会話の出力トークン上限（推論トークンを含む） */
@@ -329,7 +331,9 @@ export function createHandler(deps: HandlerDeps = {}) {
         baseUrl,
         timeoutMs,
         maxOutputTokens: intEnv(env.CHAT_MAX_OUTPUT_TOKENS, CHAT_DEFAULTS.maxOutputTokens, 16, 4000),
-        reasoningEffort,
+        reasoningEffort: env.CHAT_REASONING_EFFORT !== undefined
+          ? (env.CHAT_REASONING_EFFORT.trim() || undefined)
+          : (reasoningEffort ? "none" : undefined),
         fetchImpl,
       });
       const responseBody: ChatResponse = {
