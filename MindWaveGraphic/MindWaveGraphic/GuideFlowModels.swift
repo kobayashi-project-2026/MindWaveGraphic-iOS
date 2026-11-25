@@ -121,6 +121,13 @@ struct GuideSnapshot: Equatable {
     let hrvSampleDate: Date?
     /// 取得時のデータソース（旧データ・未指定は nil。Mock判定は isMockData を正とする）
     var dataSource: MindDataSource? = nil
+    /// スコアを計算した式の版（例: galaxyppg_hr_only_anchor_exploratory_v1。旧データ・未計測は nil）。2026-11-25 追加
+    var modelVersion: String? = nil
+    /// そのときのスコアの状態（例: live_experimental_unvalidated / stale_hr_holding_last_score。旧データは nil）
+    var scoreStatus: String? = nil
+    /// 並行計算した v2（試験・未検証）のスコアと信頼度。実験モードがオフ・未計算なら nil（表示には使わない）
+    var v2Score: Double? = nil
+    var v2Confidence: Double? = nil
 }
 
 // MARK: - GuideSessionRecord

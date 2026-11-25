@@ -274,6 +274,17 @@ struct HomeView: View {
                 }
                 .zIndex(40)
 
+                // 7b. 実験モード（もこりんからの問いかけ・「違う？」）。フラグがオフ（既定）のときは何も出さない（2026-11-25）
+                VStack(spacing: 0) {
+                    Spacer()
+                    ExperimentHomeOverlay(experiment: viewModel.experiment,
+                                          isMeasuring: viewModel.isAcuteSessionRunning,
+                                          displayedScore: displayInput.score,
+                                          displayedModelVersion: viewModel.currentScoreModelVersion)
+                        .padding(.bottom, dashH + 150)
+                }
+                .zIndex(45)
+
                 // 8. コックピット下部
                 VStack(spacing: 0) {
                     Spacer()
@@ -292,7 +303,8 @@ struct HomeView: View {
                 navManager.navigate(to: .dialogue)
             }
         }) {
-            HomeAcuteStartSheet(initialRating: flowState.mokorinMemory?.checkIn?.acuteQ0) {
+            HomeAcuteStartSheet(initialRating: flowState.mokorinMemory?.checkIn?.acuteQ0,
+                                checkIn: flowState.mokorinMemory?.checkIn) {
                 openAcuteCheckInAfterDismiss = true
                 showAcuteStart = false
             }
@@ -884,6 +896,7 @@ struct HomeView: View {
                     acuteDetailRow("心拍変化による補正", value: String(format: "%+.1f", result.hrAdjustmentPoints))
                     Text("開始前の回答を基準に、心拍の変化を反映する研究用の試作です。心理状態の診断や、集中・パフォーマンスの良否の判定には使えません。")
                         .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                    V2ComparisonRows(experiment: viewModel.experiment, v1Score: result.score)
                     if viewModel.isAcuteSessionRunning && result.status != .exerciseExcluded {
                         Button("計測中に運動した：心拍による補正を停止") {
                             viewModel.pauseAcuteCorrectionForExercise()
@@ -1029,6 +1042,8 @@ private struct HomeAcuteStartSheet: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
     @Environment(\.dismiss) private var dismiss
     let initialRating: Double?
+    /// 状況確認の答え（v2 の試験計算で、本人が答えた睡眠・体調だけを不確かさに使う。v1 には使わない）
+    var checkIn: MokorinCheckIn? = nil
     let onReviewCheckIn: () -> Void
 
     @State private var exercisedRecently: Bool? = nil
@@ -1134,7 +1149,7 @@ private struct HomeAcuteStartSheet: View {
         startTask = Task { @MainActor in
             await viewModel.requestHealthKitAuthorization()
             guard !Task.isCancelled, !cancelled else { return }
-            guard viewModel.beginAcuteSession(tensionRating: rating, exercisedRecently: exercised) else {
+            guard viewModel.beginAcuteSession(tensionRating: rating, exercisedRecently: exercised, checkIn: checkIn) else {
                 startError = "計測を開始できませんでした。回答を確認して再試行してください。"
                 isStarting = false
                 return

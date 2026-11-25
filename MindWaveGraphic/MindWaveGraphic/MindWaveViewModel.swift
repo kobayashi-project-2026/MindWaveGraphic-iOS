@@ -275,12 +275,20 @@ final class MindWaveViewModel: ObservableObject {
     @Published private(set) var isAcuteSessionRunning = false
     private let acuteEngine = MWAcuteTensionEngine()
     private var acuteClock: Task<Void, Never>?
+    /// 実験モード（v2 の並行計算・問いかけ・訂正。既定はすべてオフ。2026-11-25）
+    let experiment = ExperimentSession()
+    private var experimentForwarder: AnyCancellable?
 
     /// STEP 3.5の回答から得たQ0を小数のまま受け取る。気持ちの種類や旧S0から推測しない。
     @discardableResult
-    func beginAcuteSession(tensionRating: Double, exercisedRecently: Bool, now: Date = Date()) -> Bool {
+    func beginAcuteSession(tensionRating: Double, exercisedRecently: Bool, checkIn: MokorinCheckIn? = nil, now: Date = Date()) -> Bool {
         guard !acuteEngine.hasActiveSession,
               acuteEngine.begin(tensionRating: tensionRating, exercisedRecently: exercisedRecently, at: now) else { return false }
+        // v2（試験）は同じ回答・同じ心拍で並行して計算する。v1 には影響しない
+        experiment.begin(q0: tensionRating, recentExercise: exercisedRecently, checkIn: checkIn, at: now)
+        if experimentForwarder == nil {
+            experimentForwarder = experiment.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }
+        }
         stopMockAutoUpdate()
         isMockMode = false
         restoreMeasuredValues()
@@ -307,6 +315,7 @@ final class MindWaveViewModel: ObservableObject {
 
     func pauseAcuteCorrectionForExercise() {
         acuteEngine.pauseForExercise()
+        experiment.markExercise(at: Date())
         refreshAcuteScore(now: Date())
     }
 
@@ -323,8 +332,10 @@ final class MindWaveViewModel: ObservableObject {
                   let value = sample.value, let date = sample.sampleDate,
                   sample.sampleIdentifier != nil,
                   sample.sampleEndDate.map({ $0 >= date && $0 <= now }) ?? true else { continue }
+            let hkSource = "healthKit:" + (sample.sourceBundleIdentifier ?? "watch")
+            experiment.ingest(value, measuredAt: date, source: hkSource, receivedAt: now)
             if acuteEngine.ingestHeartRate(value, measuredAt: date,
-                source: "healthKit:" + (sample.sourceBundleIdentifier ?? "watch"), receivedAt: now) {
+                source: hkSource, receivedAt: now) {
                 currentHeartRate = value
                 latestHeartRateSampleDate = date
                 didFetchHeartRate = true
@@ -336,6 +347,12 @@ final class MindWaveViewModel: ObservableObject {
     func refreshAcuteScore(now: Date = Date()) {
         guard let result = acuteEngine.evaluate(at: now) else { return }
         acuteResult = result
+        experiment.tick(now: now, v1: result, sdnn: didFetchHRV ? currentHRV : nil)
+        // 実験の設定で「グラフィックに v2 を使う」がオンのときだけ、グラフィックの元を v2 にする（既定は 1223 の v1）
+        if experiment.drivesGraphic, let v2 = experiment.v2Result {
+            applyV2ToGraphic(v2, v1: result, now: now)
+            return
+        }
         let source: MindDataSource = acuteEngine.activeSource == "watchLive" ? .watchLive
             : (acuteEngine.activeSource == nil ? .unavailable : .healthKit)
         var metadata = AnalysisMetadata()
@@ -355,6 +372,61 @@ final class MindWaveViewModel: ObservableObject {
         isUsingDemoData = false
         dataSourceLabel = "推定緊張度（試作・検証中） / " + result.status.rawValue
         lastGraphicUpdateTrigger = "exploratory_unvalidated"
+    }
+
+    /// v2（試験）をグラフィックの元にする（実験の設定がオンのときだけ）
+    private func applyV2ToGraphic(_ v2: AcuteV2Result, v1: MWAcuteScoreResult, now: Date) {
+        let source: MindDataSource = acuteEngine.activeSource == "watchLive" ? .watchLive
+            : (acuteEngine.activeSource == nil ? .unavailable : .healthKit)
+        var metadata = AnalysisMetadata()
+        metadata.source = source
+        metadata.analyzerID = AcuteV2Result.modelVersion
+        metadata.analyzerVersion = v2.parametersVersion
+        metadata.heartRate = v2.status == .live ? v2.heartRateMeanBPM : nil
+        metadata.hrvStatus = .notApplicable
+        metadata.baselineHeartRate = v1.baselineHeartRate
+        metadata.baselineStatus = v1.baselineHeartRate == nil ? .provisional : .personal
+        let analysis = MindAnalysisResult(tensionScore: v2.score, confidence: v2.confidence,
+            state: MindState.from(score: v2.score), timestamp: now, metadata: metadata)
+        lastAnalysisResult = analysis
+        graphicInput = GraphicInput(score: analysis.tensionScore, confidence: analysis.confidence, state: analysis.state)
+        lastGraphicUpdateDate = now
+        activeDataSource = source
+        isUsingDemoData = false
+        dataSourceLabel = "推定緊張度 v2（試験・未検証） / " + v2.status.rawValue
+        lastGraphicUpdateTrigger = "experiment_v2_unvalidated"
+    }
+
+    /// 今のスコアの式の版（記録用。スコアがなければ nil）
+    var currentScoreModelVersion: String? { lastAnalysisResult?.metadata.analyzerID }
+
+    /// 今のスコアの状態（記録用）。計測を止めたあとに保っている値は、計測中の値と区別する
+    var currentScoreStatus: String? {
+        if isMockMode { return "mock" }
+        guard let acuteResult else { return nil }
+        if !isAcuteSessionRunning { return "session_ended_holding_last" }
+        if experiment.drivesGraphic, let v2 = experiment.v2Result { return v2.status.rawValue }
+        return acuteResult.status.rawValue
+    }
+
+    /// 改善前後の記録に使うスナップショット（ガイド・パズル・ツボ押し・手順だけの方法で共通。2026-11-25）
+    func makeGuideSnapshot(at now: Date = Date()) -> GuideSnapshot {
+        GuideSnapshot(
+            timestamp: now,
+            score: graphicInput.score,
+            confidence: graphicInput.confidence,
+            state: graphicInput.state,
+            heartRate: snapshotHeartRate,
+            hrv: snapshotHRV,
+            isMockData: isMockMode,
+            heartRateSampleDate: latestHeartRateSampleDate,
+            hrvSampleDate: latestHRVSampleDate,
+            dataSource: activeDataSource,
+            modelVersion: currentScoreModelVersion,
+            scoreStatus: currentScoreStatus,
+            v2Score: experiment.v2Result?.score,
+            v2Confidence: experiment.v2Result?.confidence
+        )
     }
 
     /// デモ終了時、実測の値と時刻を一緒に復元する。同一UUIDが再取得されても表示が混ざらない。
@@ -855,6 +927,7 @@ final class MindWaveViewModel: ObservableObject {
         }
         lastAppliedWatchTimestamp = ts
         acuteEngine.ingestHeartRate(heartRate, measuredAt: sampleDate, source: "watchLive", receivedAt: Date())
+        experiment.ingest(heartRate, measuredAt: sampleDate, source: "watchLive", receivedAt: Date())
         if !isMockMode { currentHeartRate = heartRate }
 
         // 常に更新：Watch受信診断情報（Mockモードでも記録する）
@@ -984,6 +1057,7 @@ final class MindWaveViewModel: ObservableObject {
         acuteClock?.cancel()
         acuteClock = nil
         acuteEngine.finish()
+        experiment.finish(at: Date())
         isAcuteSessionRunning = false
         liveMonitoringTask?.cancel()
         liveMonitoringTask    = nil

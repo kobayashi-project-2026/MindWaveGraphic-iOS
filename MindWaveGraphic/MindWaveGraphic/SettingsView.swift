@@ -189,6 +189,11 @@ struct SettingsView: View {
                             }
                         }
 
+                        // ── 実験モード（研究用・既定オフ。2026-11-25） ──────────
+                        MindWaveCyberPanel(title: "EXPERIMENT（研究用）", accentColor: .orange) {
+                            ExperimentSettingsSection(experiment: viewModel.experiment)
+                        }
+
                         // ── アプリ情報 ─────────────────────────────────
                         MindWaveCyberPanel(title: "APP INFO", accentColor: MindWaveCyberTheme.emerald) {
                             VStack(spacing: 8) {

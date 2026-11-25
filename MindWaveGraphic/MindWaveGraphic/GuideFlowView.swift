@@ -134,6 +134,11 @@ struct GuideFlowView: View {
     @State private var showMokorinTalk = false
     @State private var subjectiveAfter: Int? = nil
     @State private var reflectionAnswer: ReflectionAnswer? = nil
+    /// 改善方法の結果の記録（すべての方法: 開始・完了・再測定・感想。端末内のみ。2026-11-25）
+    @State private var outcomeRecorder = MethodOutcomeRecorder()
+    @State private var goalFitAnswer: Bool? = nil
+    /// AI 相談の画面から選ばれた方法（記録の「だれが勧めたか」に使う）
+    @State private var chosenByChat: ImprovementMethod? = nil
     @State private var showHomeConfirm = false
     @State private var showDurationPicker = false
     @State private var customMinutes = 2
@@ -279,12 +284,14 @@ struct GuideFlowView: View {
                     InteractiveToolContainerView(
                         tool: tool,
                         onBack: {
-                            // 改善一覧へ戻る（記録しない）
+                            // 改善一覧へ戻る（ガイドの記録はしない。改善方法の記録は「途中でやめた」として残す）
+                            outcomeRecorder.abandon()
                             activeInteractiveTool = nil
                             beforeSnapshot = nil
                             toolStartedAt = nil
                         },
                         onClose: {
+                            outcomeRecorder.abandon()
                             activeInteractiveTool = nil
                             beforeSnapshot = nil
                             toolStartedAt = nil
@@ -806,6 +813,7 @@ struct GuideFlowView: View {
             sessionIsFinished = false
             sessionIsRunning = false
             beforeSnapshot = captureBeforeSnapshot()
+            startOutcome(category == .puzzle ? .slidePuzzle : .handAcupressure, before: beforeSnapshot)
             toolStartedAt = Date()
             activeInteractiveTool = category
             MindWaveDebugLogger.log(.flow, "interactive tool started tool=\(category.rawValue)")
@@ -819,6 +827,7 @@ struct GuideFlowView: View {
             sessionIsFinished = true
             toolStartedAt = nil
             activeInteractiveTool = nil
+            outcomeRecorder.completed(true)
             MindWaveDebugLogger.log(.flow, "interactive tool finished practicedSeconds=\(practiced)")
             startRemeasurement()
         }
@@ -981,6 +990,11 @@ struct GuideFlowView: View {
                                             .font(.system(size: 13))
                                             .foregroundStyle(.white.opacity(0.8))
                                     }
+                                    // 記録しながら試す（上の「手順」のカードに移り、開始・完了・感想を記録できる）
+                                    Button("この方法を記録しながら試す") { chosenMethod = method }
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .foregroundStyle(.cyan)
+                                        .padding(.top, 4)
                                 }
                                 .frame(maxWidth: .infinity, alignment: .leading)
                                 .padding(.top, 6)
@@ -1090,6 +1104,16 @@ struct GuideFlowView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(Color.cyan.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
+                // 手順だけの方法も、開始・完了・再測定・感想を記録する（2026-11-25）
+                StepMethodOutcomeControls(
+                    method: m,
+                    canRemeasure: viewModel.isAcuteSessionRunning,
+                    onStart: { startOutcome(m, before: viewModel.isAcuteSessionRunning ? viewModel.makeGuideSnapshot() : nil) },
+                    onFinish: { done in outcomeRecorder.completed(done) },
+                    onRemeasure: { outcomeRecorder.remeasured(after: viewModel.makeGuideSnapshot()) },
+                    onFeeling: { outcomeRecorder.feeling($0) }
+                )
+                .id(m)
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1104,6 +1128,7 @@ struct GuideFlowView: View {
             guard step == .exerciseSelection, let m = flowState.preferredImprovementMethod else { return }
             flowState.preferredImprovementMethod = nil
             chosenMethod = m
+            chosenByChat = m
             if let ex = m.interactiveExercise {
                 selectedCategory = ex == .slidePuzzle ? .puzzle : .acupressure
             } else if let ex = m.guideExercise {
@@ -1818,16 +1843,15 @@ struct GuideFlowView: View {
                         
                         Color.clear.frame(height: 1).id("result_reflection")
                         
-                        // 急性緊張スコア（ne241223-rgb）で計測したときは、旧試作式のパネルを並べない（式が 2 つ並ぶため）
-                        if let result = prototypeResult, viewModel.acuteResult == nil {
-                            PrototypeScorePanel(
-                                s0: subjectiveBefore,
-                                s0After: $subjectiveAfter,
-                                result: result,
-                                usesDemoData: (beforeSnapshot?.isMockData ?? false) || (afterSnapshot?.isMockData ?? false)
-                            )
-                        }
+                        // 計算式の統一（2026-11-25）: 結果画面でも、ホームと同じ 1223 の式（記録した値）だけを使う。
+                        // 旧試作式（S0 + 0.77ΔHR − 0.57ΔSDNN）のパネルは出さない（PrototypeTensionScore は過去の記録の説明用に残す）
+                        ResultScoreModelNote(before: beforeSnapshot, after: afterSnapshot)
                         
+                        if viewModel.experiment.flags.isOn(.personalizedRanking) {
+                            GoalFitQuestion(sceneLabel: (selectedScene ?? .other).displayName, answer: $goalFitAnswer)
+                                .onChange(of: goalFitAnswer) { _, v in outcomeRecorder.goalFit(v) }
+                        }
+
                         MokorinReflectionView(alternative: nextMethod, answer: $reflectionAnswer) { next in
                             guard let ex = next.guideExercise else { return }
                             selectedExercise = ex
@@ -1835,6 +1859,7 @@ struct GuideFlowView: View {
                             subjectiveAfter = nil
                             resetForNewSession()
                         }
+                        .onChange(of: reflectionAnswer) { _, a in if a != nil { outcomeRecorder.feeling(a) } }
                         
                         if latestAIInsight != nil || aiFeedbackResult != nil {
                             DisclosureGroup {
@@ -1949,6 +1974,7 @@ struct GuideFlowView: View {
             MindWaveDebugLogger.log(.flow, "session finish early=\(early) practicedSeconds=\(practiced)")
             sessionIsRunning = false
             sessionIsFinished = true
+            outcomeRecorder.completed(!early)
             aiFeedbackResult = LocalAIFeedbackGenerator.generate(
                 heartRate: guideHeartRateNumeric,
                 exercise: selectedExercise ?? .breathing478,
@@ -1980,8 +2006,22 @@ struct GuideFlowView: View {
         
         // MARK: - Session Helpers
         
+        /// 方法をだれ（何）が勧めたか（AI 相談の画面で選んだ / ルールの 1 番目 / 本人が選んだ）
+        private func recommendationOrigin(for m: ImprovementMethod) -> RecommendationOrigin {
+            if chosenByChat == m { return .chat }
+            if methodRecommendations.first?.method == m { return .rules }
+            return .user
+        }
+
+        private func startOutcome(_ m: ImprovementMethod, before: GuideSnapshot?) {
+            goalFitAnswer = nil
+            outcomeRecorder.start(method: m, origin: recommendationOrigin(for: m), scene: selectedScene,
+                                  before: before, store: viewModel.experiment.store)
+        }
+
         private func startSession() {
             beforeSnapshot = captureBeforeSnapshot()
+            startOutcome(ImprovementMethod.from(selectedExercise ?? .breathing478), before: beforeSnapshot)
             sessionElapsed = sessionDurationSeconds
             sessionIsRunning = false
             sessionIsFinished = false
@@ -1990,18 +2030,8 @@ struct GuideFlowView: View {
         }
         
         private func captureBeforeSnapshot() -> GuideSnapshot {
-            GuideSnapshot(
-                timestamp: Date(),
-                score: viewModel.graphicInput.score,
-                confidence: viewModel.graphicInput.confidence,
-                state: viewModel.graphicInput.state,
-                heartRate: viewModel.snapshotHeartRate,
-                hrv: viewModel.snapshotHRV,
-                isMockData: viewModel.isMockMode,
-                heartRateSampleDate: viewModel.latestHeartRateSampleDate,
-                hrvSampleDate: viewModel.latestHRVSampleDate,
-                dataSource: viewModel.activeDataSource
-            )
+            // 式の版・状態・v2（試験）も残す共通のスナップショット（2026-11-25）
+            viewModel.makeGuideSnapshot()
         }
         
         private func startRemeasurement() {
@@ -2017,19 +2047,9 @@ struct GuideFlowView: View {
             remeasurementCompleted = true
             let newHRVDate = viewModel.latestHRVSampleDate
             hrvUpdatedDuringSession = (newHRVDate != remeasurementStartHRVDate && newHRVDate != nil)
-            let snap = GuideSnapshot(
-                timestamp: Date(),
-                score: viewModel.graphicInput.score,
-                confidence: viewModel.graphicInput.confidence,
-                state: viewModel.graphicInput.state,
-                heartRate: viewModel.snapshotHeartRate,
-                hrv: viewModel.snapshotHRV,
-                isMockData: viewModel.isMockMode,
-                heartRateSampleDate: viewModel.latestHeartRateSampleDate,
-                hrvSampleDate: viewModel.latestHRVSampleDate,
-                dataSource: viewModel.activeDataSource
-            )
+            let snap = viewModel.makeGuideSnapshot()
             afterSnapshot = snap
+            outcomeRecorder.remeasured(after: snap)
             let ctx = MindWaveAIContext(
                 scene: selectedScene ?? .other,
                 breathingMethod: selectedExercise ?? .breathing478,
@@ -2070,6 +2090,7 @@ struct GuideFlowView: View {
                 localAIVersion: insightProviderVersion
             )
             historyStore.add(record)
+            outcomeRecorder.linkGuideRecord(record.id)
             showFeedbackView = false
             dismiss()
             Task { @MainActor in selectedTab = 0 }
@@ -2122,7 +2143,11 @@ struct GuideFlowView: View {
         }
         
         private var methodRecommendations: [MethodRecommendation] {
-            MokorinMethodAdvisor.recommend(recentMemory?.checkIn ?? MokorinCheckIn())
+            let recs = MokorinMethodAdvisor.recommend(recentMemory?.checkIn ?? MokorinCheckIn())
+            // 実験モード: 本人の結果（目標への近さと感想）で、ルールの候補の中だけを並べ替える（候補は増やさない）
+            guard viewModel.experiment.flags.isOn(.personalizedRanking) else { return recs }
+            return MethodOutcomeEvaluator.rerank(recs, records: viewModel.experiment.store.document.outcomes,
+                                                 scene: selectedScene?.rawValue)
         }
         
         /// おすすめの種類（推薦の 1 番目がパズル・ツボ押しならその種類、それ以外は呼吸法）

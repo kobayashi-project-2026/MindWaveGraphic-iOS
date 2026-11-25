@@ -21,8 +21,17 @@ nonisolated struct GuideSnapshotDTO: Codable, Equatable, Sendable {
     var hrvMeasuredAt: Date?
     /// 取得時のデータソース（旧データは null = 不明。is_mock で Mock かどうかは判別できる）
     var source: DataSourceCode?
+    /// スコアの式の版・状態・並行計算した v2（2026-11-25 追加。旧データにはない＝ null として読む）
+    var modelVersion: String? = nil
+    var scoreStatus: String? = nil
+    var v2Score: Double? = nil
+    var v2Confidence: Double? = nil
 
     enum CodingKeys: String, CodingKey {
+        case modelVersion        = "model_version"
+        case scoreStatus         = "score_status"
+        case v2Score             = "v2_score"
+        case v2Confidence        = "v2_confidence"
         case capturedAt          = "captured_at"
         case score, confidence, state
         case heartRateBpm        = "heart_rate_bpm"
@@ -45,6 +54,11 @@ nonisolated struct GuideSnapshotDTO: Codable, Equatable, Sendable {
         try c.encode(heartRateMeasuredAt, forKey: .heartRateMeasuredAt)
         try c.encode(hrvMeasuredAt, forKey: .hrvMeasuredAt)
         try c.encode(source, forKey: .source)
+        // 新しい項目は値があるときだけ書く（旧形式の出力を変えない）
+        try c.encodeIfPresent(modelVersion, forKey: .modelVersion)
+        try c.encodeIfPresent(scoreStatus, forKey: .scoreStatus)
+        try c.encodeIfPresent(v2Score, forKey: .v2Score)
+        try c.encodeIfPresent(v2Confidence, forKey: .v2Confidence)
     }
 }
 
@@ -166,7 +180,8 @@ extension GuideSnapshotDTO {
             capturedAt: s.timestamp, score: s.score, confidence: s.confidence,
             state: MindStateCode(s.state), heartRateBpm: s.heartRate, hrvSdnnMs: s.hrv,
             isMock: s.isMockData, heartRateMeasuredAt: s.heartRateSampleDate,
-            hrvMeasuredAt: s.hrvSampleDate, source: s.dataSource.map(DataSourceCode.init)
+            hrvMeasuredAt: s.hrvSampleDate, source: s.dataSource.map(DataSourceCode.init),
+            modelVersion: s.modelVersion, scoreStatus: s.scoreStatus, v2Score: s.v2Score, v2Confidence: s.v2Confidence
         )
     }
 
@@ -175,7 +190,8 @@ extension GuideSnapshotDTO {
             timestamp: capturedAt, score: score, confidence: confidence, state: state.domain,
             heartRate: heartRateBpm, hrv: hrvSdnnMs, isMockData: isMock,
             heartRateSampleDate: heartRateMeasuredAt, hrvSampleDate: hrvMeasuredAt,
-            dataSource: source?.domain
+            dataSource: source?.domain,
+            modelVersion: modelVersion, scoreStatus: scoreStatus, v2Score: v2Score, v2Confidence: v2Confidence
         )
     }
 }
