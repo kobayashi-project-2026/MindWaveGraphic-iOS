@@ -235,22 +235,26 @@ struct HomeView: View {
             let dashH    = availH * 0.21
 
             ZStack(alignment: .top) {
-                // 1. 宇宙背景
-                Color(red: 0, green: 0.005, blue: 0.038).ignoresSafeArea()
-
-                // 2. 星グラフィック (主役)
-                GraphicHostView(input: displayInput)
-                    .environment(\.graphicDataStatus, graphicDataStatus)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: graphicH)
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
-
-                // 3. コックピット窓枠 (ほぼ黒)
-                CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
-                    .frame(height: graphicH)
-                    .ignoresSafeArea(edges: .top)
-                    .allowsHitTesting(false)
+                // MARK: - 右端からひょこっと横スライドで登場するもこりんと吹き出し
+                VStack {
+                    Spacer()
+                    MokorinCockpitPopupView(
+                        isHyperTension: isHyperTensionState,
+                        score: displayInput.score,
+                        onTapNavigateToGuide: {
+                            selectedTab = 1 // 吹き出しタップで「改善」タブへ移動
+                        }
+                    )
+                    .padding(.bottom, 185) // 計器パネルと「STATUS : TENSION」のすぐ上に綺麗に収まる高さ
+                }
+                .zIndex(20)
+                            // 1〜3. 新コックピット＆宇宙シーン（星空・隕石・雷・コックピット・もこりん椅子・ステータス表示）
+                            CockpitSpaceSceneView(score: displayInput.score)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: graphicH)
+                                .clipped()
+                                .ignoresSafeArea(edges: .top)
+                                .allowsHitTesting(false)
 
                 // 4. ヘッダー上端グラデーション (可読性確保)
                 VStack(spacing: 0) {
@@ -413,26 +417,21 @@ struct HomeView: View {
             Spacer()
 
             // センタータイトル
-            VStack(spacing: 1) {
-                HStack(spacing: 0) {
-                    Text("MIND")
-                        .font(.system(size: 17, weight: .ultraLight, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.96))
-                        .tracking(5.0)
-                    Text(" WAVE")
-                        .font(.system(size: 17, weight: .ultraLight, design: .monospaced))
-                        .foregroundStyle(accentColor.opacity(0.98))
-                        .tracking(5.0)
-                        .shadow(color: accentColor.opacity(0.45), radius: 10)
-                        .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
-                }
-                // 全体UI 8 ページ: ロゴは「Graphic」まで入れる
+            HStack(spacing: 0) {
+                Text("MINDWAVE")
+                    .font(.system(size: 13.5, weight: .ultraLight, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.96))
+                    .tracking(2.2)
                 Text("GRAPHIC")
-                    .font(.system(size: 8, weight: .light, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(0.55))
-                    .tracking(4.0)
+                    .font(.system(size: 13.5, weight: .ultraLight, design: .monospaced))
+                    .foregroundStyle(accentColor.opacity(0.98))
+                    .tracking(2.2)
+                    .shadow(color: accentColor.opacity(0.45), radius: 10)
+                    .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
             }
-            .padding(.vertical, 4)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.vertical, 6)
             .padding(.horizontal, 10)
             .background(
                 RoundedRectangle(cornerRadius: 7)
@@ -440,6 +439,7 @@ struct HomeView: View {
                     .overlay(RoundedRectangle(cornerRadius: 7)
                         .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5))
             )
+
 
             Spacer()
 
@@ -1014,8 +1014,10 @@ struct HomeView: View {
         case .unavailable: return "計測を開始するとデータが届きます。"
         }
     }
-
 }
+
+
+
 
 // MARK: - CockpitFrameCanvas (imageUI.png: ほぼ黒のストラット)
 
