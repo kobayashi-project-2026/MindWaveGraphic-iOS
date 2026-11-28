@@ -54,6 +54,179 @@ private enum ImprovementCategory: String, CaseIterable, Identifiable {
 
 // MARK: - GuideFlowView
 
+// MARK: - BG.swift 準拠 呼吸法フェーズ＆リング
+
+private struct GuideBreathPhase {
+    let label: String
+    let duration: Double
+    let color: Color
+
+    var isInhale: Bool { label == "吸う" }
+    var isExhale: Bool { label == "吐く" }
+}
+
+private func guideBreathSummary(for exercise: GuideExercise) -> String {
+    switch exercise {
+    case .slidePuzzle, .handAcupressure: return ""
+    case .breathing478:
+        return "4秒吸って、7秒止め、8秒かけてゆっくり吐く呼吸法。長く吐くことで体の力が抜けやすく、不安なときや寝る前におすすめです。"
+    case .box:
+        return "吸う・止める・吐く・止めるを、それぞれ4秒ずつ繰り返す呼吸法。一定のリズムで気持ちが整い、集中したいときに向いています。"
+    case .breathing214:
+        return "2秒吸って、1秒止め、4秒で吐く短めの呼吸法。サイクルが短く手軽なので、ちょっとした緊張をほぐしたいときに使えます。"
+    }
+}
+
+private func guideBreathPhases(for exercise: GuideExercise) -> [GuideBreathPhase] {
+    switch exercise {
+    case .slidePuzzle, .handAcupressure: return []
+    case .breathing478:
+        return [
+            GuideBreathPhase(label: "吸う", duration: 4, color: .blue),
+            GuideBreathPhase(label: "止める", duration: 7, color: .purple),
+            GuideBreathPhase(label: "吐く", duration: 8, color: .green)
+        ]
+    case .box:
+        return [
+            GuideBreathPhase(label: "吸う", duration: 4, color: .blue),
+            GuideBreathPhase(label: "止める", duration: 4, color: .purple),
+            GuideBreathPhase(label: "吐く", duration: 4, color: .green),
+            GuideBreathPhase(label: "止める", duration: 4, color: .purple)
+        ]
+    case .breathing214:
+        return [
+            GuideBreathPhase(label: "吸う", duration: 2, color: .blue),
+            GuideBreathPhase(label: "止める", duration: 1, color: .purple),
+            GuideBreathPhase(label: "吐く", duration: 4, color: .green)
+        ]
+    }
+}
+
+private func currentGuideBreathPhase(exercise: GuideExercise, elapsedInSession: Int) -> (phase: GuideBreathPhase, remainingInPhase: Int, progress: Double) {
+    let phases = guideBreathPhases(for: exercise)
+    let totalCycle = max(1, phases.reduce(0) { $0 + Int($1.duration) })
+    let pos = max(0, elapsedInSession) % totalCycle
+    var acc = 0
+    for p in phases {
+        let dur = Int(p.duration)
+        if pos < acc + dur {
+            let phaseElapsed = Double(pos - acc)
+            let rem = max(Int(ceil(p.duration - phaseElapsed)), 0)
+            let prog = min(max(phaseElapsed / max(p.duration, 0.01), 0.0), 1.0)
+            return (p, rem, prog)
+        }
+        acc += dur
+    }
+    let fallback = phases.first ?? GuideBreathPhase(label: "吸う", duration: 4, color: .blue)
+    return (fallback, Int(fallback.duration), 0)
+}
+
+private struct GuideBreathingRingView: View {
+    let progress: Double
+    let phase: GuideBreathPhase
+    let size: CGFloat
+    let isRunning: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    @State private var animate = false
+
+    private var instructionText: String {
+        if phase.isInhale { return "鼻から吸う" }
+        if phase.isExhale { return "口から吐く" }
+        return "止める"
+    }
+
+    private var scale: CGFloat { size / 250 }
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(phase.color.opacity(0.15), lineWidth: max(6, 8 * scale))
+
+            Circle()
+                .trim(from: 0, to: progress)
+                .stroke(
+                    phase.color,
+                    style: StrokeStyle(lineWidth: max(6, 8 * scale), lineCap: .round)
+                )
+                .rotationEffect(.degrees(-90))
+
+            VStack(spacing: 12 * scale) {
+                ZStack {
+                    Circle()
+                        .stroke(Color.white.opacity(0.15), lineWidth: 2)
+                        .frame(width: 74 * scale, height: 74 * scale)
+
+                    if !phase.isInhale && !phase.isExhale {
+                        Circle()
+                            .stroke(phase.color.opacity(0.5), lineWidth: 2)
+                            .frame(
+                                width: animate ? 90 * scale : 74 * scale,
+                                height: animate ? 90 * scale : 74 * scale
+                            )
+                            .opacity(animate ? 0 : 0.7)
+                    }
+
+                    Capsule()
+                        .fill(phase.isInhale ? phase.color : Color.white.opacity(0.2))
+                        .frame(width: 8 * scale, height: 17 * scale)
+                        .offset(y: -7 * scale)
+
+                    Capsule()
+                        .fill(phase.isExhale ? phase.color : Color.white.opacity(0.2))
+                        .frame(width: 26 * scale, height: 6 * scale)
+                        .offset(y: 19 * scale)
+
+                    if phase.isInhale {
+                        HStack(spacing: 8 * scale) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Image(systemName: "chevron.compact.down")
+                                    .foregroundColor(phase.color)
+                            }
+                        }
+                        .offset(y: animate ? -30 * scale : -44 * scale)
+                        .opacity(animate ? 1 : 0)
+                    }
+
+                    if phase.isExhale {
+                        HStack(spacing: 8 * scale) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Image(systemName: "chevron.compact.down")
+                                    .rotationEffect(.degrees(180))
+                                    .foregroundColor(phase.color)
+                            }
+                        }
+                        .offset(y: animate ? 38 * scale : 26 * scale)
+                        .opacity(animate ? 0 : 1)
+                    }
+                }
+
+                Text(instructionText)
+                    .font(.system(size: max(13, 15 * scale), weight: .medium))
+                    .foregroundColor(.white)
+            }
+        }
+        .frame(width: size, height: size)
+        .onAppear { startAnimation() }
+        .onChange(of: isRunning) { _, _ in startAnimation() }
+        .onChange(of: reduceMotion) { _, _ in startAnimation() }
+        .onChange(of: phase.label) { _ in startAnimation() }
+        .onChange(of: phase.duration) { _ in startAnimation() }
+    }
+
+    private func startAnimation() {
+        animate = false
+        guard isRunning && !reduceMotion else { return }
+        withAnimation(
+            .easeInOut(duration: phase.duration)
+                .repeatForever(autoreverses: true)
+        ) {
+            animate = true
+        }
+    }
+}
+
+
 struct GuideFlowView: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
     @EnvironmentObject var historyStore: GuideHistoryStore
@@ -140,6 +313,8 @@ struct GuideFlowView: View {
     /// AI 相談の画面から選ばれた方法（記録の「だれが勧めたか」に使う）
     @State private var chosenByChat: ImprovementMethod? = nil
     @State private var showHomeConfirm = false
+    @State private var showExpandedCockpit = false
+    @State private var cockpitHomeRequested = false
     @State private var showDurationPicker = false
     @State private var customMinutes = 2
     @State private var didApplyResume = false
@@ -1420,10 +1595,28 @@ struct GuideFlowView: View {
                     Spacer()
                     miniStateWindow
                         .padding(.trailing, 10)
-                        .onTapGesture { showHomeConfirm = true }
+                        .onTapGesture { showExpandedCockpit = true }
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityLabel("ホームのグラフィックへ戻る")
+                        .accessibilityLabel("グラフィックを拡大する")
                         .accessibilityIdentifier("guide_mini_window")
+                        .fullScreenCover(
+                            isPresented: $showExpandedCockpit,
+                            onDismiss: {
+                                if cockpitHomeRequested {
+                                    cockpitHomeRequested = false
+                                    showHomeConfirm = true
+                                }
+                            }
+                        ) {
+                            MWIntegratedCockpitOverlay(
+                                onClose: { showExpandedCockpit = false },
+                                onHome: {
+                                    cockpitHomeRequested = true
+                                    showExpandedCockpit = false
+                                }
+                            )
+                            .environmentObject(viewModel)
+                        }
                         .alert("ホームへ戻りますか？", isPresented: $showHomeConfirm) {
                             Button("Yes") { returnHomeKeepingProgress() }
                             Button("No", role: .cancel) {}
@@ -1546,11 +1739,17 @@ struct GuideFlowView: View {
                 
                 Group {
                     if let exercise = selectedExercise {
-                        BreathingCircleVisual(
+                        let phase = currentGuideBreathPhase(
                             exercise: exercise,
-                            elapsedSeconds: sessionDurationSeconds - sessionElapsed,
+                            elapsedInSession: sessionDurationSeconds - sessionElapsed
+                        )
+                        GuideBreathingRingView(
+                            progress: phase.progress,
+                            phase: phase.phase,
+                            size: 250,
                             isRunning: sessionIsRunning
                         )
+                        .accessibilityHint(guideBreathSummary(for: exercise))
                     } else {
                         Circle()
                             .stroke(Color.cyan.opacity(0.12), lineWidth: 1.5)
@@ -2434,6 +2633,7 @@ struct GuideFlowView: View {
 // 2026-11-24 統合: 「終えて再測定へ」を追加し、呼吸法と同じ 再測定 → 結果 → 保存 の流れにつなぐ
 
 private struct InteractiveToolContainerView: View {
+    @State private var showExpandedCockpit = false
     let tool: ImprovementCategory
     let onBack: () -> Void
     let onClose: () -> Void
@@ -2467,7 +2667,15 @@ private struct InteractiveToolContainerView: View {
 
                 // 呼吸法画面と同じミニ緊張状態ウィンドウ（共通の GuideMiniStateWindow）
                 GuideMiniStateWindow()
-                    .allowsHitTesting(false)
+                    .onTapGesture { showExpandedCockpit = true }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityLabel("グラフィックを拡大する")
+                    .fullScreenCover(isPresented: $showExpandedCockpit) {
+                        MWIntegratedCockpitOverlay(
+                            onClose: { showExpandedCockpit = false },
+                            onHome: nil
+                        )
+                    }
 
                 Button(action: onClose) {
                     Image(systemName: "xmark")
@@ -2492,7 +2700,7 @@ private struct InteractiveToolContainerView: View {
             Group {
                 switch tool {
                 case .puzzle:
-                    CalmPuzzleView()
+                    CalmPuzzleView(onComplete: onFinish)
                 case .acupressure:
                     HandAcupressureGuideView()
                 case .breathing:
@@ -3359,4 +3567,47 @@ private struct SelfReportAfterView: View {
         .environmentObject(MindWaveViewModel())
         .environmentObject(GuideHistoryStore())
         .environmentObject(AppFlowState())
+}
+
+
+private struct MWIntegratedCockpitOverlay: View {
+    @EnvironmentObject var viewModel: MindWaveViewModel
+    let onClose: () -> Void
+    let onHome: (() -> Void)?
+
+    var body: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            if viewModel.isMockMode || viewModel.acuteResult != nil {
+                HarukaSpaceGraphicView(input: viewModel.graphicInput)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+            } else {
+                Text("未計測")
+                    .foregroundStyle(.white)
+            }
+
+            VStack {
+                HStack {
+                    if viewModel.isMockMode {
+                        Text("DEMO")
+                            .foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    Button("小窓に戻す", action: onClose)
+                        .buttonStyle(.borderedProminent)
+                }
+                Spacer()
+                if let onHome {
+                    Button("ホームへ戻る", action: onHome)
+                        .buttonStyle(.bordered)
+                }
+                Button("改善を続ける", action: onClose)
+                    .buttonStyle(.borderedProminent)
+            }
+            .padding(24)
+        }
+        .preferredColorScheme(.dark)
+    }
 }
