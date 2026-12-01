@@ -43,8 +43,6 @@ extension EnvironmentValues {
 
 struct HarukaSpaceGraphicView: View {
     let input: GraphicInput
-    var showsSeat = true
-    var reservedBottom: CGFloat = 0
 
     @Environment(\.graphicDataStatus) private var dataStatus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -69,24 +67,12 @@ struct HarukaSpaceGraphicView: View {
                 HarukaShake(active: shakes, amplitude: 8) {
                     HarukaCockpitView(score: score)
                         .frame(width: geo.size.width, height: geo.size.height)
-                        .scaleEffect(x: 1.05, y: 1.15)
-                        .offset(y: 40)
+                        .scaleEffect(x: shakes ? 1.05 : 1, y: 1)
                 }
                 .accessibilityHidden(true)
 
-                if showsSeat {
-                    let scale = min(1.1, max(0.8, geo.size.width / 393))
-                    HarukaShake(active: shakes, amplitude: 4) {
-                        HarukaMocorinSeatView(pose: mokorinPose)
-                            .scaleEffect(scale)
-                    }
-                    .position(x: geo.size.width * 0.8,
-                              y: min(geo.size.height * 0.89, geo.size.height - reservedBottom - 60 * scale))
-                    .accessibilityHidden(true)
-                }
-
                 // 赤い重ね（元: ContentView の Color.red.opacity(redOverlayOpacity)）
-                Color.red
+                Color(red: 0.45, green: 0.10, blue: 0.20)
                     .opacity(redOverlayOpacity)
                     .animation(.easeInOut(duration: 1.0), value: score)
             }
@@ -101,7 +87,7 @@ struct HarukaSpaceGraphicView: View {
         if isStandby { return .black }
         if score <= 30 { return Color(red: 0.02, green: 0.10, blue: 0.30) }
         if score <= 60 { return .black }
-        return .red
+        return Color(red: 0.18, green: 0.045, blue: 0.095)
     }
 
     /// 元の式: 60 以下 0、60 超で (score − 60) / 40 × 0.3（最大 0.3）
@@ -112,11 +98,6 @@ struct HarukaSpaceGraphicView: View {
 
     /// 元の条件: スコア 80 以上で揺れる（Reduce Motion・未計測では揺らさない）
     private var shakes: Bool { !isStandby && !reduceMotion && score >= 80 }
-
-    private var mokorinPose: MokorinPose {
-        if isStandby { return MokorinPose(emotion: .sleepy) }
-        return MokorinPose(emotion: input.state == .overTense ? .calm : .happy)
-    }
 
     private var accessibilityText: String {
         if isStandby { return "宇宙のグラフィック。計測前のため待機中" }
@@ -130,297 +111,72 @@ struct HarukaSpaceGraphicView: View {
 
 
 
+extension HarukaSpaceGraphicView {
+    static func instrumentColor(score: Double) -> Color {
+        switch score {
+        case ..<33: return Color(red: 0.43, green: 0.86, blue: 0.90)
+        case ..<70: return Color(red: 0.50, green: 0.73, blue: 1.00)
+        case ..<90: return Color(red: 0.77, green: 0.66, blue: 0.99)
+        default: return Color(red: 1.00, green: 0.61, blue: 0.63)
+        }
+    }
+}
+
 private struct HarukaCockpitView: View {
     let score: Double
 
-    private var frameColor: Color {
-        if score < 33 {
-            return .cyan
-        } else if score < 70 {
-            return .blue
-        } else if score < 90 {
-            return .purple
-        } else {
-            return .red
-        }
-    }
-
-    // コックピットの基本色
-    private let dark = Color(red: 0.015, green: 0.025, blue: 0.07)
-    private let gray = Color(red: 0.035, green: 0.065, blue: 0.13)
-    private let screenGreen = Color(red: 0.015, green: 0.08, blue: 0.16)
     var body: some View {
-        GeometryReader { geometry in
-            let w = geometry.size.width
-            let h = geometry.size.height
+        Canvas { context, size in
+            let w = size.width, h = size.height
+            let accent = HarukaSpaceGraphicView.instrumentColor(score: score)
+            let steel = Color(red: 0.075, green: 0.13, blue: 0.20)
+            let dark = Color(red: 0.015, green: 0.032, blue: 0.065)
 
-            ZStack {
-                // MARK: - 上部の天井パネル
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: 0))
-                    p.addLine(to: CGPoint(x: w, y: 0))
-                    p.addLine(to: CGPoint(x: w * 0.66, y: h * 0.095))
-                    p.addLine(to: CGPoint(x: w * 0.34, y: h * 0.095))
-                    p.closeSubpath()
+            // 天井と左右の支柱。左右の光のラインは下部デッキの縁へ続く。
+            var roof = Path()
+            roof.move(to: .zero)
+            roof.addLine(to: CGPoint(x: w, y: 0))
+            roof.addLine(to: CGPoint(x: w, y: h * 0.055))
+            roof.addQuadCurve(to: CGPoint(x: 0, y: h * 0.055),
+                              control: CGPoint(x: w * 0.5, y: h * 0.14))
+            roof.closeSubpath()
+            context.fill(roof, with: .linearGradient(Gradient(colors: [dark, steel]),
+                         startPoint: .zero, endPoint: CGPoint(x: 0, y: h * 0.11)))
+
+            for side in [CGFloat(0), 1] {
+                func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint {
+                    CGPoint(x: w * (side == 0 ? x : 1 - x), y: h * y)
                 }
-                .fill(dark)
-
-                // 上部の計器
-                HStack(spacing: 18) {
-                    ForEach(0..<3) { _ in
-                        Circle()
-                            .stroke(Color.gray, lineWidth: 4)
-                            .frame(width: 32, height: 32)
-                    }
-                }
-                .position(x: w * 0.5, y: h * 0.043)
-
-                HStack(spacing: 7) {
-                    ForEach(0..<5) { i in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(
-                                i == 0 ? .red :
-                                i == 1 ? .green :
-                                Color.black.opacity(0.6)
-                            )
-                            .frame(width: 15, height: 10)
-                    }
-                }
-                .position(x: w * 0.5, y: h * 0.083)
-                // MARK: - 左側の細い支柱
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.16, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.185, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.73))
-                    p.addLine(to: CGPoint(x: w * 0.265, y: h * 0.73))
-                    p.closeSubpath()
-                }
-                .fill(gray)
-
-                // 青い光のライン
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.18, y: h * 0.02))
-                    p.addLine(to: CGPoint(x: w * 0.277, y: h * 0.72))
-                }
-                .stroke(
-                    frameColor.opacity(0.8),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                )
-                .shadow(color: frameColor.opacity(0.7), radius: 5)
-                // MARK: - 右側の細い支柱
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.84, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.815, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.73))
-                    p.addLine(to: CGPoint(x: w * 0.735, y: h * 0.73))
-                    p.closeSubpath()
-                }
-                .fill(gray)
-
-                // 青い光のライン
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.82, y: h * 0.02))
-                    p.addLine(to: CGPoint(x: w * 0.723, y: h * 0.72))
-                }
-                .stroke(
-                    frameColor.opacity(0.8),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                )
-                .shadow(color: frameColor.opacity(0.7), radius: 5)
-
-                // MARK: - 左右の下側の斜めフレーム
-                Path { p in
-                    // 左側
-                    p.move(to: CGPoint(x: 0, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.26, y: h * 0.76))
-                    p.addLine(to: CGPoint(x: 0, y: h * 0.65))
-                    p.closeSubpath()
-
-                    // 右側
-                    p.move(to: CGPoint(x: w, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.76))
-                    p.addLine(to: CGPoint(x: w, y: h * 0.65))
-                    p.closeSubpath()
-                }
-                .fill(gray)
-
-                // MARK: - 斜めフレームの青い発光ライン
-                Path { p in
-                    // 左側のライン
-                    p.move(to: CGPoint(x: 0, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
-
-                    // 右側のライン
-                    p.move(to: CGPoint(x: w, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
-                }
-                .stroke(
-                    frameColor.opacity(0.8),
-                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
-                )
-                .shadow(color: frameColor.opacity(0.7), radius: 5)
-
-                // MARK: - 下部のメインダッシュボード
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.70))
-                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.70))
-                    p.addLine(to: CGPoint(x: w, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w, y: h))
-                    p.addLine(to: CGPoint(x: 0, y: h))
-                    p.closeSubpath()
-                }
-                .fill(dark)
-
-                // MARK: - 左側の操作パネル
-                VStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(screenGreen)
-                        .overlay {
-                            VStack {
-                                Image(systemName: "waveform.path")
-                                    .font(.system(size: 35, weight: .bold))
-                                    .foregroundColor(.green)
-                                Spacer()
-                                HStack {
-                                    ForEach(0..<3) { _ in
-                                        RoundedRectangle(cornerRadius: 2)
-                                            .fill(.green.opacity(0.7))
-                                            .frame(width: 9, height: 25)
-                                    }
-                                }
-                            }
-                            .padding(10)
-                        }
-
-                    HStack(spacing: 5) {
-                        ForEach(0..<3) { i in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(i == 1 ? .green : .red)
-                                .frame(width: 14, height: 20)
-                        }
-                    }
-                }
-                .padding(10)
-                .frame(width: w * 0.29, height: h * 0.15)
-                .background(gray)
-                .rotationEffect(.degrees(-20))
-                .position(x: w * 0.13, y: h * 0.79)
-
-                // MARK: - 右側の操作パネル
-                VStack(spacing: 8) {
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(screenGreen)
-                        .overlay {
-                            VStack {
-                                Image(systemName: "circle.circle")
-                                    .font(.system(size: 35, weight: .bold))
-                                    .foregroundColor(.green)
-                                Spacer()
-                                HStack {
-                                    ForEach(0..<3) { _ in
-                                        RoundedRectangle(cornerRadius: 2)
-                                            .fill(.green.opacity(0.7))
-                                            .frame(width: 9, height: 25)
-                                    }
-                                }
-                            }
-                            .padding(10)
-                        }
-
-                    HStack(spacing: 5) {
-                        ForEach(0..<3) { i in
-                            RoundedRectangle(cornerRadius: 3)
-                                .fill(i == 1 ? .green : .red)
-                                .frame(width: 14, height: 20)
-                        }
-                    }
-                }
-                .padding(10)
-                .frame(width: w * 0.29, height: h * 0.15)
-                .background(gray)
-                .rotationEffect(.degrees(20))
-                .position(x: w * 0.87, y: h * 0.79)
-
-                // MARK: - 中央のメインモニター土台
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.36, y: h * 0.66))
-                    p.addLine(to: CGPoint(x: w * 0.64, y: h * 0.66))
-                    p.addLine(to: CGPoint(x: w * 0.70, y: h * 0.87))
-                    p.addLine(to: CGPoint(x: w * 0.30, y: h * 0.87))
-                    p.closeSubpath()
-                }
-                .fill(gray)
-
-                // 中央の画面
-                RoundedRectangle(cornerRadius: 9)
-                    .fill(screenGreen)
-                    .overlay {
-                        VStack(spacing: 12) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 5) {
-                                    ForEach(0..<3) { _ in
-                                        Capsule()
-                                            .fill(.green.opacity(0.7))
-                                            .frame(width: 55, height: 5)
-                                    }
-                                }
-                                Spacer()
-                                Image(systemName: "circle.circle")
-                                    .font(.system(size: 42))
-                                    .foregroundColor(.green.opacity(0.7))
-                            }
-
-                            HStack {
-                                Image(systemName: "chart.bar.fill")
-                                    .font(.system(size: 28))
-                                    .foregroundColor(.green)
-                                Spacer()
-                                Image(systemName: "waveform")
-                                    .font(.system(size: 30))
-                                    .foregroundColor(.green)
-                            }
-                        }
-                        .padding(14)
-                    }
-                    .frame(width: w * 0.30, height: h * 0.105)
-                    .position(x: w * 0.5, y: h * 0.765)
-
-                // MARK: - 中央モニター下の操作レバー
-                Capsule()
-                    .fill(Color.black.opacity(0.8))
-                    .frame(width: 35, height: h * 0.11)
-                    .position(x: w * 0.5, y: h * 0.91)
-
-                Circle()
-                    .fill(.red)
-                    .frame(width: 20, height: 20)
-                    .position(x: w * 0.5, y: h * 0.865)
-
-                // MARK: - 床のオレンジライン
-                Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.82))
-                    p.move(to: CGPoint(x: w, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.82))
-                }
-                .stroke(
-                    Color.orange.opacity(0.7),
-                    style: StrokeStyle(lineWidth: 4, lineCap: .round)
-                )
-
-                // MARK: - 下部の床
-                Path { p in
-                    p.move(to: CGPoint(x: w * 0.30, y: h))
-                    p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.70, y: h))
-                    p.closeSubpath()
-                }
-                .fill(gray.opacity(0.8))
+                var rib = Path()
+                rib.move(to: point(0.055, 0))
+                rib.addLine(to: point(0.085, 0))
+                rib.addLine(to: point(0.19, 0.77))
+                rib.addLine(to: point(0.16, 0.79))
+                rib.closeSubpath()
+                context.fill(rib, with: .color(steel))
+                var edge = Path()
+                edge.move(to: point(0.085, 0))
+                edge.addLine(to: point(0.19, 0.77))
+                edge.addLine(to: point(0, 0.67))
+                context.stroke(edge, with: .color(accent.opacity(0.14)), lineWidth: 4)
+                context.stroke(edge, with: .color(accent.opacity(0.72)), lineWidth: 1)
             }
+
+            // 窓の下端と操作盤を一枚の面にする。
+            var rim = Path()
+            rim.move(to: CGPoint(x: 0, y: h * 0.715))
+            rim.addLine(to: CGPoint(x: w * 0.19, y: h * 0.77))
+            rim.addQuadCurve(to: CGPoint(x: w * 0.81, y: h * 0.77),
+                             control: CGPoint(x: w * 0.5, y: h * 0.79))
+            rim.addLine(to: CGPoint(x: w, y: h * 0.715))
+            var deck = rim
+            deck.addLine(to: CGPoint(x: w, y: h))
+            deck.addLine(to: CGPoint(x: 0, y: h))
+            deck.closeSubpath()
+            context.fill(deck, with: .linearGradient(Gradient(colors: [steel, dark, dark]),
+                         startPoint: CGPoint(x: 0, y: h * 0.74), endPoint: CGPoint(x: 0, y: h)))
+            context.stroke(rim, with: .color(accent.opacity(0.16)), lineWidth: 5)
+            context.stroke(rim, with: .color(accent.opacity(0.77)), lineWidth: 1)
         }
     }
 }
@@ -781,44 +537,6 @@ struct HarukaLightningCanvas: View {
         }
         .allowsHitTesting(false)
         .ignoresSafeArea()
-    }
-}
-
-// MARK: - もこりんの座席（元: MocorinSeatView）
-
-/// 元の座席の形・色はそのまま。友達制作のもこりん（MokorinAvatarView。原本は変更しない）を座らせる
-struct HarukaMocorinSeatView: View {
-    var pose: MokorinPose = MokorinPose(emotion: .happy)
-
-    var body: some View {
-        ZStack {
-            // 背もたれ
-            RoundedRectangle(cornerRadius: 22)
-                .fill(Color(red: 0.85, green: 0.88, blue: 0.91))
-                .frame(width: 90, height: 85)
-                .offset(y: -15)
-            // 背もたれの縁
-            RoundedRectangle(cornerRadius: 22)
-                .stroke(Color.cyan.opacity(0.5), lineWidth: 2)
-                .frame(width: 90, height: 85)
-                .offset(y: -15)
-            // もこりん（背もたれの前・座面の上）
-            MokorinAvatarView(size: 62, pose: pose)
-                .frame(width: 62, height: 62)
-                .offset(y: -6)
-            // 左右の肘掛け
-            HStack(spacing: 75) {
-                Capsule().fill(Color.black.opacity(0.8)).frame(width: 13, height: 35)
-                Capsule().fill(Color.black.opacity(0.8)).frame(width: 13, height: 35)
-            }
-            .offset(y: 15)
-            // 座面
-            RoundedRectangle(cornerRadius: 15)
-                .fill(Color(red: 0.96, green: 0.82, blue: 0.79))
-                .frame(width: 100, height: 25)
-                .offset(y: 27)
-        }
-        .frame(width: 120, height: 120)
     }
 }
 

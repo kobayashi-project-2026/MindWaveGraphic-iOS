@@ -1,15 +1,3 @@
-//
-//  HomeView.swift
-//  MindWaveGraphic
-//
-//  imageUI.png 完全参照 コックピット再設計 (Iteration 1)
-//  - 上部 79% = 星グラフィック完全主役
-//  - 下部 21% = 暗い金属コックピット (ゲームUIではなく重厚な計器盤)
-//  - ストラット: ほぼ黒、極細エッジのみ
-//  - HRV/SDNN/ms/SCORE: 通常UI非表示
-//  - PULSE: DEMO時に "72" 表示
-//
-
 import SwiftUI
 
 // MARK: - HomeView
@@ -24,13 +12,9 @@ struct HomeView: View {
     @State private var showStatusDetail     = false
     @State private var showAcuteStart       = false
     @State private var openAcuteCheckInAfterDismiss = false
-    /// 緊張の高まりの知らせ（状態が高い緊張に変わったときだけ数秒表示）
-    @State private var buttonPulse: Bool    = false
-    @State private var popupVisible = false
     #if DEBUG
     @State private var showDemoControls = false
     @AppStorage("sim_demo_override_enabled") private var simDemoOverrideEnabled = false
-    @AppStorage("sim_demo_bpm")             private var simDemoBPM:             Double = 72.0
     @AppStorage("sim_demo_score")           private var simDemoScore:           Double = 12.0
     #endif
 
@@ -61,64 +45,6 @@ struct HomeView: View {
 
     private var hasDisplayData: Bool { viewModel.isMockMode || viewModel.acuteResult != nil }
 
-    /// 現在の状態のカード（2026-11-11 改修: 状態・大きな数値・データの種類を一目で）
-    private var statusHero: some View {
-        let score = Int(displayInput.score.rounded())
-        let label = viewModel.isMockMode ? "デモ表示" : "試作・検証中"
-        let source: (text: String, color: Color) = {
-            if viewModel.isMockMode { return ("デモ値", .orange) }
-            if let result = viewModel.acuteResult { return (acuteStatusText(result.status), .cyan) }
-            return ("未計測", Color.white.opacity(0.5))
-        }()
-        let hasValue = hasDisplayData
-        // 値から心理状態を断定せず、本人の感じ方を促す。
-        let mokorinLine: String = {
-            guard hasValue else { return "回答を確認して計測を始めよう" }
-            return "今の感じ方も大切にしよう"
-        }()
-        return HStack(alignment: .center, spacing: 8) {
-            if !edgeGuideActive, GraphicStyle.current != .haruka {
-                MokorinAvatarView(size: 46, pose: MokorinPose(emotion: hasValue && displayState == .overTense ? .calm : .happy))
-                    .frame(width: 46, height: 46)
-                    .accessibilityHidden(true)
-            }
-            statusHeroText(score: score, label: label, source: source, hasValue: hasValue,
-                           mokorinLine: edgeGuideActive ? nil : mokorinLine)
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 14).fill(Color.black.opacity(0.45))
-            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(accentColor.opacity(0.35), lineWidth: 0.8)))
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("急性緊張スコア \(hasValue ? "\(score) \(label)" : "計測前")。\(source.text)\(edgeGuideActive ? "" : "。もこりん：\(mokorinLine)")")
-        .accessibilityIdentifier("home_status_hero")
-    }
-
-    private func statusHeroText(score: Int, label: String, source: (text: String, color: Color), hasValue: Bool, mokorinLine: String?) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("急性緊張スコア")
-                .font(.system(size: 10, weight: .medium)).foregroundStyle(.white.opacity(0.55))
-            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                Text(hasValue ? "\(score)" : "--")
-                    .font(.system(size: 34, weight: .thin, design: .rounded))
-                    .foregroundStyle(accentColor)
-                    .contentTransition(.numericText())
-                Text(hasValue ? label : "計測前")
-                    .font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
-            }
-            Text(source.text)
-                .font(.system(size: 9, weight: .semibold))
-                .foregroundStyle(source.color)
-                .padding(.horizontal, 6).padding(.vertical, 2)
-                .background(Capsule().fill(source.color.opacity(0.15)))
-            if let mokorinLine {
-                Text(mokorinLine)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.8))
-                    .padding(.top, 2)
-            }
-        }
-    }
-
     /// グラフィックに渡す値の出どころ（未計測は待機の表示にする。GraphicInput は変えない）
     private var graphicDataStatus: GraphicDataStatus {
         if viewModel.isMockMode { return .demo }
@@ -126,40 +52,18 @@ struct HomeView: View {
         return .unmeasured
     }
 
-    /// 表示中のスコアから決めた状態（グラフィックの色と一致させる）
-    private var displayState: MindState { MindState.from(score: displayInput.score) }
-
-    /// PR #5（ne241033-znt）のもこりんのポップアップを出すか。
-    /// 急性緊張スコア（実測の試作スコア）があるときに出す。デモ値では出さない（DEBUG の MW_EDGE_GUIDE_DEMO=1 は検証用）
-    private var edgeGuideActive: Bool {
-        #if DEBUG
-        if viewModel.isMockMode, ProcessInfo.processInfo.environment["MW_EDGE_GUIDE_DEMO"] == "1" { return true }
-        #endif
-        return !viewModel.isMockMode && viewModel.acuteResult != nil
-    }
-
     private var scoreIntensity: Double { min(max(displayInput.score / 100.0, 0), 1) }
 
     private var accentColor: Color {
-        let t = scoreIntensity
-        if t < 0.35 { return Color(hue: 0.620, saturation: 0.92, brightness: 0.92) }
-        if t < 0.62 {
-            let p = (t - 0.35) / 0.27
-            return Color(hue: 0.620 - p * 0.455, saturation: 0.92, brightness: 0.98)
-        }
-        let p = (t - 0.62) / 0.38
-        let h = 0.165 - p * 0.165
-        return Color(hue: max(0, h), saturation: 0.96, brightness: 1.0)
+        HarukaSpaceGraphicView.instrumentColor(score: hasDisplayData ? displayInput.score : 0)
     }
-
-    private var pulseDur: Double { 3.6 - scoreIntensity * 2.4 }
 
     // MARK: - Body
 
     var body: some View {
         GeometryReader { geo in
             let availH   = geo.size.height
-            let dashH = max(196, availH * 0.21)
+            let dashH = min(152, max(104, availH * 0.18))
             let graphicH = max(0, availH - dashH)
 
             ZStack(alignment: .top) {
@@ -169,14 +73,13 @@ struct HomeView: View {
                 // 2. 宇宙グラフィック（HarukaSasaki-bit さん PR #15）。
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 if GraphicStyle.current == .haruka {
-                    HarukaSpaceGraphicView(input: displayInput, showsSeat: !popupVisible,
-                                           reservedBottom: dashH)
+                    HarukaSpaceGraphicView(input: displayInput)
                         .environment(\.graphicDataStatus, graphicDataStatus)
                         .ignoresSafeArea()
                 } else {
                     ZStack {
                         GraphicHostView(input: displayInput)
-                        CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+                        CockpitFrameCanvas(scoreIntensity: scoreIntensity)
                     }
                     .environment(\.graphicDataStatus, graphicDataStatus)
                     .frame(height: graphicH)
@@ -216,15 +119,6 @@ struct HomeView: View {
                     .allowsHitTesting(false)
                 }
 
-                // 5c'. 現在の状態（大きな数値・状態・データの種類）。グラフィックの中央を隠さないよう左上に置く
-                HStack {
-                    statusHero
-                    Spacer()
-                }
-                .padding(.top, 96)
-                .padding(.horizontal, 16)
-                .zIndex(44)
-
                 // 6. ヘッダー ＋ 過緊張時の上部通知バナー（PR #5）＋ 改善途中（全体UI 24〜25 ページ）。医学的な警告ではない
                 VStack(spacing: 10) {
                     headerBar
@@ -260,12 +154,9 @@ struct HomeView: View {
                 // 7. コックピット計器パネルの右端から横スライドでひょこっと登場するもこりん（計測データがあるときだけ）
                 VStack(spacing: 0) {
                     Spacer()
-                    // ne241033-znt fda5271: もこりんはホームに常に登場する（1 つだけ表示。未計測では状態を言わない）
                     MokorinCockpitPopupView(
                         isHyperTension: isHyperTensionState,
-                        score: displayInput.score,
-                        hasScore: hasDisplayData,
-                        isVisible: $popupVisible,
+                        isMeasuring: viewModel.isAcuteSessionRunning,
                         onTapNavigateToGuide: {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
                                 selectedTab = 1
@@ -292,11 +183,6 @@ struct HomeView: View {
                     Spacer()
                     cockpitConsole(dashH: dashH)
                 }
-            }
-        }
-        .onAppear {
-            withAnimation(.easeInOut(duration: 2.0).repeatForever(autoreverses: true)) {
-                buttonPulse = true
             }
         }
         .sheet(isPresented: $showAcuteStart, onDismiss: {
@@ -347,7 +233,7 @@ struct HomeView: View {
                         .shadow(color: statusDot.opacity(0.9), radius: 4)
                     Text(statusShort)
                         .font(.system(size: 8.5, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.44))
+                        .foregroundStyle(Color.white.opacity(0.80))
                         .tracking(0.8)
                 }
                 .padding(.horizontal, 8)
@@ -357,6 +243,9 @@ struct HomeView: View {
                 .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
             }
             .buttonStyle(.plain)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel("接続状態、" + statusShort)
+            .accessibilityIdentifier("home_connection")
 
             Spacer()
 
@@ -412,444 +301,65 @@ struct HomeView: View {
         .frame(height: 36)
     }
 
-    // MARK: - Cockpit console (imageUI.png 参照: 暗い重厚な金属パネル)
-
     private func cockpitConsole(dashH: CGFloat) -> some View {
-        ZStack {
-            if GraphicStyle.current == .classic {
-                MetalPanelBackground(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
-            } else {
-                LinearGradient(colors: [.clear, .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
-                    .allowsHitTesting(false)
-            }
+        HStack(spacing: 12) {
+            consoleAction("改善", icon: "wind", identifier: "nav_calm") { selectedTab = 1 }
 
-            VStack(spacing: 0) {
-                panelTopRip
-                CockpitLeverNav(selectedTab: $selectedTab, accentColor: accentColor,
-                                highlightImprove: displayState == .overTense || flowState.pendingImprovement != nil) { navManager.navigate(to: .dialogue) }
-                    .padding(.horizontal, 14)
-                    .frame(height: 42)
-                    .padding(.top, 4)
-                Spacer(minLength: 2)
-                HStack(alignment: .center, spacing: 6) {
-                    pulseInstrument.frame(maxWidth: .infinity)
-                    mainButton
-                    signalInstrument.frame(maxWidth: .infinity)
+            Button {
+                if viewModel.isAcuteSessionRunning {
+                    viewModel.finishAcuteSession()
+                } else {
+                    showAcuteStart = true
                 }
-                .padding(.horizontal, 10)
-                Spacer(minLength: 2)
-            }
-        }
-        .frame(height: dashH)
-    }
-
-    // MARK: - Panel top rip
-
-    private var panelTopRip: some View {
-        Canvas { ctx, size in
-            let w = size.width
-            let ac = accentColor
-
-            var main = Path()
-            main.move(to:    CGPoint(x: w * 0.05, y: size.height - 1.5))
-            main.addLine(to: CGPoint(x: w * 0.95, y: size.height - 1.5))
-            ctx.stroke(main, with: .color(ac.opacity(0.80)), lineWidth: 2.0)
-            ctx.stroke(main, with: .color(ac.opacity(0.22)), lineWidth: 11)
-
-            var sub = Path()
-            sub.move(to:    CGPoint(x: w * 0.18, y: size.height - 5))
-            sub.addLine(to: CGPoint(x: w * 0.82, y: size.height - 5))
-            ctx.stroke(sub, with: .color(ac.opacity(0.18)), lineWidth: 0.6)
-
-            for xf in [0.05, 0.28, 0.72, 0.95] as [Double] {
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: w*xf - 3, y: size.height - 4.5, width: 6, height: 6)),
-                    with: .color(ac.opacity(xf == 0.05 || xf == 0.95 ? 0.72 : 0.42))
-                )
-                // リベット内影
-                ctx.fill(
-                    Path(ellipseIn: CGRect(x: w*xf - 1.5, y: size.height - 3.0, width: 3, height: 3)),
-                    with: .color(Color.black.opacity(0.55))
-                )
-            }
-            // パネル右端スロット刻み
-            var notch = Path()
-            notch.move(to: CGPoint(x: w * 0.88, y: size.height - 2))
-            notch.addLine(to: CGPoint(x: w * 0.92, y: size.height - 2))
-            ctx.stroke(notch, with: .color(ac.opacity(0.30)), lineWidth: 1.0)
-        }
-        .frame(height: 16)
-        .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
-    }
-
-    // MARK: - PULSE instrument
-
-    private var pulseInstrument: some View {
-        let ac = accentColor
-        let hrText = heartRateText
-        let hasData = !isDemoMode && hasRealHR
-
-        return ZStack(alignment: .topLeading) {
-            Canvas { ctx, size in
-                let w = size.width, h = size.height
-                let cr: CGFloat = 6
-                ctx.fill(
-                    Path(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerRadius: cr),
-                    with: .color(Color(red: 0.03, green: 0.055, blue: 0.14))
-                )
-                var hl = Path()
-                hl.move(to: CGPoint(x: cr, y: 1.0)); hl.addLine(to: CGPoint(x: w - cr, y: 1.0))
-                ctx.stroke(hl, with: .color(Color.white.opacity(0.18)), lineWidth: 1.0)
-                ctx.stroke(
-                    Path(roundedRect: CGRect(x: 0.4, y: 0.4, width: w-0.8, height: h-0.8), cornerRadius: cr),
-                    with: .color(ac.opacity(0.28)), lineWidth: 0.7
-                )
-                // 極細グリッド (計器内部感)
-                for gy in stride(from: 14.0, through: h - 8, by: 14.0) {
-                    var gl = Path()
-                    gl.move(to: CGPoint(x: 5, y: gy)); gl.addLine(to: CGPoint(x: w - 5, y: gy))
-                    ctx.stroke(gl, with: .color(Color.white.opacity(0.022)), lineWidth: 0.4)
+            } label: {
+                VStack(spacing: 7) {
+                    Image(systemName: viewModel.isAcuteSessionRunning ? "stop.fill" : "waveform.path.ecg")
+                        .font(.system(size: 23, weight: .medium))
+                    Text(viewModel.isAcuteSessionRunning ? "計測停止" : "計測開始")
+                        .font(.subheadline.weight(.semibold))
                 }
-                var le = Path()
-                le.move(to: CGPoint(x: 1.2, y: cr+2)); le.addLine(to: CGPoint(x: 1.2, y: h-cr-2))
-                ctx.stroke(le, with: .color(ac.opacity(0.72)), lineWidth: 2.2)
-                ctx.stroke(le, with: .color(ac.opacity(0.18)), lineWidth: 7)
-                var div = Path()
-                div.move(to: CGPoint(x: 6, y: h - 24)); div.addLine(to: CGPoint(x: w - 6, y: h - 24))
-                ctx.stroke(div, with: .color(Color.white.opacity(0.060)), lineWidth: 0.5)
-                // ゲージ目盛り
-                for ti in 0..<5 {
-                    let tx = w * (0.16 + Double(ti) * 0.175)
-                    let tLen: CGFloat = ti == 2 ? 6.5 : 3.5
-                    var tk = Path()
-                    tk.move(to: CGPoint(x: tx, y: h - 23))
-                    tk.addLine(to: CGPoint(x: tx, y: h - 23 + tLen))
-                    ctx.stroke(tk, with: .color(Color.white.opacity(ti == 2 ? 0.18 : 0.09)),
-                               lineWidth: ti == 2 ? 0.7 : 0.5)
-                }
+                .foregroundStyle(.white)
+                .frame(width: 88, height: 88)
+                .background(Circle().fill(Color(red: 0.045, green: 0.09, blue: 0.16)))
+                .overlay(Circle().strokeBorder(accentColor.opacity(0.9), lineWidth: 2))
+                .padding(5)
+                .overlay(Circle().strokeBorder(accentColor.opacity(0.25), lineWidth: 1))
             }
-            .animation(.easeInOut(duration: 0.9), value: scoreIntensity)
+            .accessibilityIdentifier("home_measure_start_button")
+            .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
 
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(hasData ? ac : Color.white.opacity(0.10))
-                        .frame(width: 4, height: 4)
-                        .shadow(color: hasData ? ac.opacity(0.85) : .clear, radius: 4)
-                    Text("PULSE")
-                        .font(.system(size: 7, weight: .bold, design: .monospaced))
-                        .foregroundStyle(ac.opacity(0.62))
-                        .tracking(1.5)
-                    // 実測がないときの "72" は固定のデモ値。実測と混同しないよう明示する
-                    if isDemoMode {
-                        Text("DEMO")
-                            .font(.system(size: 7, weight: .bold, design: .monospaced))
-                            .foregroundStyle(Color.orange)
-                            .accessibilityLabel("デモ値")
-                    }
-                    Spacer()
-                    Image(systemName: "heart.fill")
-                        .font(.system(size: 7))
-                        .foregroundStyle(hasData
-                            ? Color(red: 0.92, green: 0.22, blue: 0.24)
-                            : Color.white.opacity(0.10))
-                }
-                .padding(.top, 6)
-                .padding(.horizontal, 7)
-
-                HStack(alignment: .firstTextBaseline, spacing: 1) {
-                    Text(hrText)
-                        .font(.system(size: 40, weight: .thin, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(heartRateOpacity))
-                        .contentTransition(.numericText())
-                        .animation(.easeInOut(duration: 0.25), value: hrText)
-                    VStack(alignment: .leading, spacing: 0) {
-                        Spacer().frame(height: 8)
-                        Text("BPM")
-                            .font(.system(size: 7, weight: .medium, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(hasData ? 0.38 : 0.22))
-                            .tracking(0.8)
-                    }
-                }
-                .padding(.horizontal, 7)
-
-                Spacer(minLength: 1)
-
-                Canvas { ctx, sz in
-                    let mid = sz.height * 0.52
-                    let amp = (hasData || isDemoMode) ? sz.height * 0.38 : sz.height * 0.04
-                    let xs: [CGFloat] = [0,0.06,0.11,0.17,0.23,0.27,0.32,0.38,0.44,
-                                         0.48,0.50,0.56,0.62,0.67,0.73,0.77,0.82,0.88,0.94,0.97,1.0]
-                    let ys: [CGFloat] = [0,-0.05,-0.22,0.30,0,-0.90,1.0,-0.30,0.32,
-                                         0,0,-0.05,-0.22,0.30,0,-0.90,1.0,-0.30,0.32,0,0]
-                    var p = Path()
-                    for i in 0..<xs.count {
-                        let pt = CGPoint(x: xs[i] * sz.width, y: mid - ys[i] * amp)
-                        i == 0 ? p.move(to: pt) : p.addLine(to: pt)
-                    }
-                    let a: CGFloat = (hasData || isDemoMode) ? 0.58 : 0.07
-                    ctx.stroke(p, with: .color(Color.cyan.opacity(a * 0.22)), lineWidth: 2.8)
-                    ctx.stroke(p, with: .color(Color.cyan.opacity(a)), lineWidth: 0.80)
-                }
-                .frame(height: 17)
-                .padding(.horizontal, 7)
-                .padding(.bottom, 6)
+            consoleAction("対話", icon: "bubble.left.and.bubble.right", identifier: "nav_dialogue") {
+                navManager.navigate(to: .dialogue)
             }
-        }
-        .frame(minHeight: 76)
-    }
-
-    // MARK: - Main measurement button
-
-    private var mainButton: some View {
-        let ac: Color = viewModel.isAcuteSessionRunning ? .orange : accentColor
-        let gi = 0.68 + scoreIntensity * 0.28
-
-        return Button {
-            if viewModel.isAcuteSessionRunning {
-                viewModel.finishAcuteSession()
-            } else {
-                showAcuteStart = true
-            }
-        } label: {
-            ZStack {
-                Circle()
-                    .stroke(AngularGradient(
-                        colors: [Color.white.opacity(0.18), Color.white.opacity(0.04),
-                                 Color.white.opacity(0.04), Color.white.opacity(0.12),
-                                 Color.white.opacity(0.18)],
-                        center: .center), lineWidth: 1.6)
-                    .frame(width: 126, height: 126)
-
-                Circle().stroke(ac.opacity(0.15), lineWidth: 0.8).frame(width: 118, height: 118)
-                Circle()
-                    .stroke(ac.opacity(gi), lineWidth: 2.0)
-                    .frame(width: 108, height: 108)
-                    .shadow(color: ac.opacity(0.75), radius: 7)
-                    .shadow(color: ac.opacity(0.28), radius: 16)
-                    .animation(.easeInOut(duration: 0.8), value: scoreIntensity)
-                Circle().stroke(ac.opacity(0.22), lineWidth: 0.6).frame(width: 96, height: 96)
-                Circle()
-                    .stroke(LinearGradient(
-                        colors: [Color.white.opacity(0.09), Color.white.opacity(0.03)],
-                        startPoint: .topLeading, endPoint: .bottomTrailing), lineWidth: 0.8)
-                    .frame(width: 86, height: 86)
-                Circle().stroke(ac.opacity(0.12), lineWidth: 0.5).frame(width: 74, height: 74)
-
-                Circle()
-                    .fill(RadialGradient(
-                        colors: [
-                            Color(hue: viewModel.isAcuteSessionRunning ? 0.07
-                                  : max(0, 0.635 - scoreIntensity * 0.50),
-                                  saturation: 0.90, brightness: 0.14 + scoreIntensity * 0.18),
-                            Color(red: 0.02, green: 0.04, blue: 0.14),
-                            Color.black.opacity(0.96)
-                        ],
-                        center: UnitPoint(x: 0.30, y: 0.22),
-                        startRadius: 0, endRadius: 36))
-                    .frame(width: 68, height: 68)
-                    .animation(.easeInOut(duration: 0.8), value: scoreIntensity)
-                Circle()
-                    .fill(LinearGradient(
-                        colors: [Color.white.opacity(0.14), Color.white.opacity(0.04), .clear],
-                        startPoint: UnitPoint(x: 0.18, y: 0.04),
-                        endPoint: UnitPoint(x: 0.58, y: 0.50)))
-                    .frame(width: 68, height: 68)
-
-                VStack(spacing: 4) {
-                    Image(systemName: viewModel.isAcuteSessionRunning ? "waveform" : "waveform.path.ecg")
-                        .font(.system(size: 15, weight: .ultraLight))
-                        .foregroundStyle(ac.opacity(0.98))
-                        .shadow(color: ac, radius: 8)
-                    Text(viewModel.isAcuteSessionRunning ? "停止" : "計測開始")
-                        .font(.system(size: 8.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.78))
-                        .tracking(0.6)
-                }
-            }
-            .frame(width: 126, height: 126)
-            .overlay(
-                Circle()
-                    .stroke(ac.opacity(buttonPulse ? 0.22 : 0.01), lineWidth: 1.0)
-                    .scaleEffect(buttonPulse ? 1.20 : 0.88)
-                    .frame(width: 144, height: 144)
-                    .blur(radius: 2)
-                    .animation(.easeInOut(duration: pulseDur).repeatForever(autoreverses: true),
-                               value: buttonPulse)
-            )
         }
         .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.20), value: viewModel.isAcuteSessionRunning)
-        .accessibilityIdentifier("home_measure_start_button")
-        .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
-        .overlay(
-            Canvas { ctx, size in
-                let cx = size.width / 2, cy = size.height / 2
-                let outerR = size.width / 2 - 1.2
-                for i in 0..<24 {
-                    let angle = Double(i) * (.pi / 12.0) - .pi / 2.0
-                    let isCard = (i % 6 == 0)
-                    guard isCard || (i % 3 == 0) else { continue }
-                    let tLen: Double = isCard ? 6.5 : 3.0
-                    let x1 = cx + outerR * cos(angle)
-                    let y1 = cy + outerR * sin(angle)
-                    let x2 = cx + (outerR - tLen) * cos(angle)
-                    let y2 = cy + (outerR - tLen) * sin(angle)
-                    var tp = Path()
-                    tp.move(to: CGPoint(x: x1, y: y1))
-                    tp.addLine(to: CGPoint(x: x2, y: y2))
-                    let cc = viewModel.isAcuteSessionRunning ? Color.orange : accentColor
-                    ctx.stroke(tp, with: .color(cc.opacity(isCard ? 0.52 : 0.24)),
-                               lineWidth: isCard ? 1.0 : 0.55)
-                    if isCard {
-                        ctx.fill(Path(ellipseIn: CGRect(x: x1-1.6, y: y1-1.6, width: 3.2, height: 3.2)),
-                                 with: .color(cc.opacity(0.62)))
-                    }
-                }
-            }
-            .frame(width: 150, height: 150)
-            .allowsHitTesting(false)
-        )
-        .overlay(
-            Group {
-                if scoreIntensity > 0.66 {
-                    let t = min(1, (scoreIntensity - 0.66) / 0.34)
-                    Circle()
-                        .stroke(
-                            AngularGradient(
-                                colors: [
-                                    Color(red: 0.92, green: 0.22, blue: 0.04)
-                                        .opacity(buttonPulse ? 0.52 : 0.22),
-                                    Color(red: 0.80, green: 0.04, blue: 0.04)
-                                        .opacity(buttonPulse ? 0.36 : 0.12),
-                                    Color(red: 0.92, green: 0.22, blue: 0.04)
-                                        .opacity(buttonPulse ? 0.52 : 0.22)
-                                ],
-                                center: .center),
-                            lineWidth: 1.2)
-                        .frame(width: 158, height: 158)
-                        .blur(radius: 3.5)
-                        .opacity(t)
-                        .animation(.easeInOut(duration: 0.78), value: buttonPulse)
-                }
-            }
-            .animation(.easeInOut(duration: 0.9), value: scoreIntensity)
-        )
+        .padding(.horizontal, 20)
+        .frame(maxWidth: 520)
+        .frame(height: dashH)
+        .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
+            let horizontal = value.translation.width
+            guard abs(horizontal) > abs(value.translation.height) else { return }
+            if horizontal < 0 { selectedTab = 1 } else { navManager.navigate(to: .dialogue) }
+        })
     }
 
-    // MARK: - SIGNAL instrument
-
-    private var signalInstrument: some View {
-        let ac = accentColor
-        let hasData = hasDisplayData
-
-        return ZStack(alignment: .topTrailing) {
-            Canvas { ctx, size in
-                let w = size.width, h = size.height
-                let cr: CGFloat = 6
-                ctx.fill(
-                    Path(roundedRect: CGRect(x: 0, y: 0, width: w, height: h), cornerRadius: cr),
-                    with: .color(Color(red: 0.02, green: 0.048, blue: 0.13))
-                )
-                var hl = Path()
-                hl.move(to: CGPoint(x: cr, y: 1.0)); hl.addLine(to: CGPoint(x: w - cr, y: 1.0))
-                ctx.stroke(hl, with: .color(Color.white.opacity(0.16)), lineWidth: 1.0)
-                ctx.stroke(
-                    Path(roundedRect: CGRect(x: 0.4, y: 0.4, width: w-0.8, height: h-0.8), cornerRadius: cr),
-                    with: .color(ac.opacity(0.26)), lineWidth: 0.7
-                )
-                // 極細グリッド (計器内部感)
-                for gy in stride(from: 14.0, through: h - 8, by: 14.0) {
-                    var gl = Path()
-                    gl.move(to: CGPoint(x: 5, y: gy)); gl.addLine(to: CGPoint(x: w - 5, y: gy))
-                    ctx.stroke(gl, with: .color(Color.white.opacity(0.022)), lineWidth: 0.4)
-                }
-                var re = Path()
-                re.move(to: CGPoint(x: w - 1.2, y: cr+2)); re.addLine(to: CGPoint(x: w - 1.2, y: h-cr-2))
-                ctx.stroke(re, with: .color(ac.opacity(0.70)), lineWidth: 2.2)
-                ctx.stroke(re, with: .color(ac.opacity(0.16)), lineWidth: 7)
-                var div = Path()
-                div.move(to: CGPoint(x: 6, y: h - 24)); div.addLine(to: CGPoint(x: w - 6, y: h - 24))
-                ctx.stroke(div, with: .color(Color.white.opacity(0.060)), lineWidth: 0.5)
-                // ゲージ目盛り
-                for ti in 0..<5 {
-                    let tx = w * (0.16 + Double(ti) * 0.175)
-                    let tLen: CGFloat = ti == 2 ? 6.5 : 3.5
-                    var tk = Path()
-                    tk.move(to: CGPoint(x: tx, y: h - 23))
-                    tk.addLine(to: CGPoint(x: tx, y: h - 23 + tLen))
-                    ctx.stroke(tk, with: .color(Color.white.opacity(ti == 2 ? 0.18 : 0.09)),
-                               lineWidth: ti == 2 ? 0.7 : 0.5)
-                }
+    private func consoleAction(_ title: String, icon: String, identifier: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 7) {
+                Image(systemName: icon)
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(accentColor)
+                Text(title)
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(.white)
             }
-            .animation(.easeInOut(duration: 0.9), value: scoreIntensity)
-
-            VStack(alignment: .trailing, spacing: 0) {
-                HStack(spacing: 4) {
-                    Text("SIGNAL")
-                        .font(.system(size: 7, weight: .bold, design: .monospaced))
-                        .foregroundStyle(ac.opacity(0.60))
-                        .tracking(1.2)
-                    Circle()
-                        .fill(hasData ? ac : Color.white.opacity(0.10))
-                        .frame(width: 4, height: 4)
-                        .shadow(color: hasData ? ac.opacity(0.85) : .clear, radius: 4)
-                }
-                .padding(.top, 6)
-                .padding(.horizontal, 7)
-
-                Text(hasData ? (viewModel.isLiveMonitoring ? "LIVE" : "ACTIVE") : "STANDBY")
-                    .font(.system(size: 14, weight: .thin, design: .monospaced))
-                    .foregroundStyle(Color.white.opacity(hasData ? 0.88 : 0.14))
-                    .lineLimit(1).minimumScaleFactor(0.70)
-                    .tracking(0.3)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 7)
-                    .padding(.top, 2)
-                    .animation(.easeInOut(duration: 0.35), value: hasData)
-
-                if hasData {
-                    HStack(spacing: 3) {
-                        Image(systemName: "brain")
-                            .font(.system(size: 6, weight: .medium))
-                            .foregroundStyle(ac.opacity(0.32))
-                        Text("AI INSIGHT READY")
-                            .font(.system(size: 6.5, weight: .medium, design: .monospaced))
-                            .foregroundStyle(ac.opacity(0.28))
-                            .tracking(0.8)
-                    }
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-                    .padding(.horizontal, 7)
-                    .padding(.top, 1)
-                    .transition(.opacity)
-                    .animation(.easeInOut(duration: 0.50), value: hasData)
-                }
-
-                Spacer(minLength: 1)
-
-                Canvas { ctx, sz in
-                    let mid = sz.height * 0.52
-                    let amp = hasData ? sz.height * 0.34 : sz.height * 0.04
-                    let xs: [CGFloat] = [0,0.08,0.14,0.20,0.28,0.32,0.36,0.42,
-                                         0.50,0.54,0.62,0.68,0.74,0.82,0.86,0.90,0.96,1.0]
-                    let ys: [CGFloat] = [0,-0.04,0.18,-0.12,0,-0.85,1.0,-0.28,
-                                         0,0,-0.04,0.18,-0.12,0,-0.85,1.0,-0.28,0]
-                    var p = Path()
-                    for i in 0..<xs.count {
-                        let pt = CGPoint(x: xs[i] * sz.width, y: mid - ys[i] * amp)
-                        i == 0 ? p.move(to: pt) : p.addLine(to: pt)
-                    }
-                    let a: CGFloat = hasData ? 0.55 : 0.07
-                    ctx.stroke(p, with: .color(ac.opacity(a * 0.22)), lineWidth: 2.8)
-                    ctx.stroke(p, with: .color(ac.opacity(a)), lineWidth: 0.80)
-                }
-                .frame(height: 17)
-                .padding(.horizontal, 7)
-                .padding(.bottom, 6)
-            }
+            .frame(maxWidth: .infinity, minHeight: 62)
+            .background(Capsule().fill(.white.opacity(0.055)))
+            .overlay(Capsule().strokeBorder(accentColor.opacity(0.25)))
+            .contentShape(Capsule())
         }
-        .frame(minHeight: 76)
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: - Status detail sheet
@@ -952,30 +462,6 @@ struct HomeView: View {
     }
 
     // MARK: - Helpers
-
-    private var isDemoMode: Bool { viewModel.isMockMode }
-
-    private var hasRealHR: Bool {
-        viewModel.latestWatchHeartRate != nil || viewModel.didFetchHeartRate
-    }
-
-    private var heartRateText: String {
-        #if DEBUG
-        if viewModel.isMockMode, simDemoOverrideEnabled { return String(format: "%.0f", simDemoBPM) }
-        if viewModel.isMockMode, let str = ProcessInfo.processInfo.environment["DEMO_HEART_RATE"],
-           let val = Double(str) { return String(format: "%.0f", val) }
-        #endif
-        if let w = viewModel.latestWatchHeartRate { return String(format: "%.0f", w) }
-        if viewModel.didFetchHeartRate            { return String(format: "%.0f", viewModel.currentHeartRate) }
-        if isDemoMode { return "72" }
-        return "—"
-    }
-
-    private var heartRateOpacity: Double {
-        if hasRealHR   { return 0.97 }
-        if isDemoMode  { return 0.55 }
-        return 0.14
-    }
 
     private var statusDot: Color {
         switch viewModel.activeDataSource {
@@ -1158,7 +644,6 @@ private struct HomeAcuteStartSheet: View {
 
 private struct CockpitFrameCanvas: View {
     let scoreIntensity: Double
-    let buttonPulse: Bool
 
     var body: some View {
         Canvas { ctx, size in
@@ -1300,81 +785,6 @@ private struct CockpitFrameCanvas: View {
             }
         }
         .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
-    }
-}
-
-// MARK: - MetalPanelBackground
-
-private struct MetalPanelBackground: View {
-    let scoreIntensity: Double
-    let buttonPulse: Bool
-
-    private func alertAwareAccent(_ t: Double) -> Color {
-        if t < 0.35 { return Color(hue: 0.62, saturation: 0.90, brightness: 0.90) }
-        if t < 0.62 { return Color(hue: 0.62 - (t-0.35)/0.27 * 0.45, saturation: 0.92, brightness: 0.98) }
-        let p = (t - 0.62) / 0.38
-        return Color(hue: max(0, 0.17 - p * 0.17), saturation: 0.96, brightness: 1.0)
-    }
-
-    var body: some View {
-        let ac = alertAwareAccent(scoreIntensity)
-
-        return ZStack {
-            CockpitPanelShape(chamfer: 22)
-                .fill(LinearGradient(
-                    colors: [
-                        Color(red: 0.045, green: 0.075, blue: 0.18),
-                        Color(red: 0.025, green: 0.042, blue: 0.10),
-                        Color(red: 0.010, green: 0.018, blue: 0.055)
-                    ],
-                    startPoint: .top, endPoint: .bottom
-                ))
-
-            // 水平マイクロスキャンライン（電子計器パネル感）
-            Canvas { ctx, size in
-                for i in 0..<8 {
-                    let y = size.height * (0.16 + Double(i) * 0.105)
-                    var sl = Path()
-                    sl.move(to: CGPoint(x: size.width * 0.04, y: y))
-                    sl.addLine(to: CGPoint(x: size.width * 0.96, y: y))
-                    ctx.stroke(sl, with: .color(Color.white.opacity(0.013)), lineWidth: 0.4)
-                }
-            }
-            .clipShape(CockpitPanelShape(chamfer: 22))
-            .allowsHitTesting(false)
-
-            CockpitPanelShape(chamfer: 22)
-                .fill(LinearGradient(
-                    colors: [Color.white.opacity(0.055), .clear],
-                    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.14)
-                ))
-
-            CockpitPanelShape(chamfer: 22)
-                .stroke(ac.opacity(0.38), lineWidth: 0.8)
-                .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
-
-            // 上端ハイライトリップ（計器パネル感）
-            CockpitPanelShape(chamfer: 22)
-                .fill(LinearGradient(
-                    colors: [Color.white.opacity(0.08), .clear],
-                    startPoint: .top, endPoint: UnitPoint(x: 0.5, y: 0.04)
-                ))
-
-            if scoreIntensity > 0.58 {
-                let t = min(1.0, (scoreIntensity - 0.58) / 0.42)
-                CockpitPanelShape(chamfer: 22)
-                    .fill(Color(red: 0.55 * t, green: 0, blue: 0).opacity(0.18))
-                    .animation(.easeInOut(duration: 0.9), value: scoreIntensity)
-                CockpitPanelShape(chamfer: 22)
-                    .stroke(Color(red: 0.96, green: 0.05, blue: 0.05).opacity(t * 0.72), lineWidth: 0.9)
-                    .animation(.easeInOut(duration: 0.9), value: scoreIntensity)
-                CockpitPanelShape(chamfer: 22)
-                    .stroke(Color(red: 1.0, green: 0.04, blue: 0.04)
-                        .opacity(t * (buttonPulse ? 0.55 : 0.26)), lineWidth: 3.0)
-                    .blur(radius: 4)
-                    .animation(.easeInOut(duration: 0.8), value: buttonPulse)
-            }
-        }
     }
 }
 
