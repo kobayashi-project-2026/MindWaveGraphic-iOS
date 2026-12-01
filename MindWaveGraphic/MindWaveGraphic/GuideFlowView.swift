@@ -274,6 +274,8 @@ struct GuideFlowView: View {
     @State private var selectedCategory: ImprovementCategory = .breathing
     @State private var selectedExercise: GuideExercise? = nil
     @State private var activeInteractiveTool: ImprovementCategory? = nil
+    @State private var activeRelaxation: MWExercise? = nil
+    @State private var relaxationOrigin: RecommendationOrigin = .user
     /// パズル・ツボ押しを始めた時刻（実施時間の記録用）
     @State private var toolStartedAt: Date? = nil
     @State private var didPreselectCategory = false
@@ -455,7 +457,15 @@ struct GuideFlowView: View {
         }
         .onReceive(flowTimer) { _ in tickTimer() }
       
-                .fullScreenCover(item: $activeInteractiveTool) { tool in
+                .fullScreenCover(item: $activeRelaxation) { exercise in
+        IntegratedRelaxationView(
+            exercise: exercise,
+            scene: selectedScene,
+            origin: relaxationOrigin
+        )
+        .environmentObject(viewModel)
+    }
+    .fullScreenCover(item: $activeInteractiveTool) { tool in
                     InteractiveToolContainerView(
                         tool: tool,
                         onBack: {
@@ -1148,6 +1158,8 @@ struct GuideFlowView: View {
                     }
                     
                     // ガイドのない方法（手順を見て自分で）
+                    sectionHeader("ストレッチ・筋弛緩法", note: "グラフィック付き")
+                    relaxationButtons()
                     sectionHeader("手順を見て自分で", note: "タイマーなし")
                     VStack(spacing: 8) {
                         ForEach(stepOnlyMethods.filter { $0 != chosenStepMethod }, id: \.self) { method in
@@ -1257,6 +1269,38 @@ struct GuideFlowView: View {
             return m
         }
 
+        @ViewBuilder
+        private func relaxationButtons(for method: ImprovementMethod? = nil) -> some View {
+            let exercises: [MWExercise] = method == nil
+                ? MWExercise.allCases
+                : method == .stretch
+                    ? [.shoulder, .neck, .chest]
+                    : method == .muscleRelaxation ? [.muscle] : []
+
+            ForEach(exercises) { exercise in
+                Button {
+                    relaxationOrigin = method.map {
+                        recommendationOrigin(for: $0)
+                    } ?? .user
+                    activeRelaxation = exercise
+                } label: {
+                    HStack {
+                        Image(systemName: "figure.flexibility")
+                        Text(exercise.guide.title)
+                        Spacer()
+                        Image(systemName: "play.circle")
+                    }
+                    .foregroundStyle(Color.cyan)
+                    .padding(14)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12)
+                            .fill(Color.cyan.opacity(0.08))
+                    )
+                }
+                .buttonStyle(.plain)
+            }
+        }
+
         private func chosenStepMethodCard(_ m: ImprovementMethod) -> some View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
@@ -1280,6 +1324,7 @@ struct GuideFlowView: View {
                     .foregroundStyle(Color.cyan.opacity(0.8))
                     .fixedSize(horizontal: false, vertical: true)
                 // 手順だけの方法も、開始・完了・再測定・感想を記録する（2026-11-25）
+                relaxationButtons(for: m)
                 StepMethodOutcomeControls(
                     method: m,
                     canRemeasure: viewModel.isAcuteSessionRunning,
