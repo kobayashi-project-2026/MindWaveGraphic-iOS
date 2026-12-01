@@ -168,7 +168,7 @@ struct HomeView: View {
                 // 1. 宇宙背景
                 Color(red: 0, green: 0.005, blue: 0.038).ignoresSafeArea()
 
-                // 2. 宇宙グラフィック（HarukaSasaki-bit さん 014d590。コックピット・隕石の画像は ne241033-znt fda5271）。
+                // 2. 宇宙グラフィック（HarukaSasaki-bit さん PR #15）。
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 GraphicHostView(input: displayInput)
                     .environment(\.graphicDataStatus, graphicDataStatus)
@@ -178,8 +178,8 @@ struct HomeView: View {
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
 
-                // 3. コックピット窓枠。宇宙グラフィックがコックピットの画像を描くときは描かない（窓枠の二重表示を避ける）
-                if !(GraphicStyle.current == .haruka && HarukaSpaceGraphicView.hasCockpitImage) {
+                // 3. 従来表示用の窓枠。Haruka の画面には専用のコックピットがある
+                if GraphicStyle.current == .classic {
                     CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
                         .frame(height: graphicH)
                         .ignoresSafeArea(edges: .top)

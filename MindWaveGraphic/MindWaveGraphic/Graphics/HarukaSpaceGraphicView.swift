@@ -5,23 +5,9 @@
 // 2967634「Update spaceship state graphic effects」の SpaceshipStateGraphicView.swift にある
 // StarfieldView・LightningView・MocorinSeatView）を、本番の GraphicInput で動くように移植したもの。
 //
-// 移植で変えたこと（元の見た目・動きの式はそのまま使う）:
-// - 入力: 元の @State のスコアと Slider ではなく、GraphicInput.score（0〜100）を受け取る。Slider はプレビューだけ
-// - 隕石: 元のとおり画像 "inseki" を描く（2026-11-24: ne241033-znt が fda5271 で追加した画像。白い背景は事前に透明化・縮小）。
-//   画像がないときだけ Canvas の図形（岩の形・クレーター・尾）で描く
-// - コックピット: 元のとおり画像 "cockpit" を重ねる（同上 fda5271 の画像。元の位置・拡大率・80 以上の揺れ 8pt）。
-//   画像がないときはホームが従来の CockpitFrameCanvas を描く
-// - 「STATUS : NORMAL / TENSION」の文字は出さない（未計測を「NORMAL」と断定しないため。状態はホームの状態カードが表示する）
-// - 未計測（GraphicDataStatus.unmeasured）は待機の表示: 星はゆっくり流れるだけで、隕石・雷・軌跡を出さない
-// - 視差効果を減らす（Reduce Motion）が ON のときは、星の速さを抑え、雷は点滅させずに薄く表示し、画面のフラッシュを出さない
-// - 星の色と中心の光をスコアに合わせて変える（低い: 青白い / 中: 白 / 高い: 暖色）。中心の光は既存グラフィックの考え方を残したもの
-//
-//
-// 2026-11-24 追加（元: 014d590「Update spaceship state graphic effects」2026-11-21 23:52 の ContentView）:
-// - 背景の色: スコア 30 以下 = 青 / 60 以下 = 黒 / 60 超 = 赤（1 秒かけて変わる。元の式）。未計測は黒
-// - 赤い重ね: スコア 60 超で min((スコア − 60) / 40 × 0.3, 0.3) の不透明度（元の式）
-// - 揺れ: スコア 80 以上で もこりんの座席を左右 4pt（sin(時刻 × 35)。元の式）。コックピットの 8pt の揺れはホームの窓枠で行う
-//   （HarukaCockpitShake）。視差効果を減らす（Reduce Motion）が ON のときは揺らさない
+// 219b7be のコックピット・惑星・濃紺の背景・座席位置を本番画面に反映。
+// 未計測では待機表示にし、視差効果を減らす設定では揺れ・点滅を抑える。
+// 隕石は watermark → inseki → 図形の順で表示する。
 //
 // データの取得・計算はしない（GraphicInput と表示用の状態だけを受け取る。Graphics/README.md の決まり）。
 
@@ -78,26 +64,19 @@ struct HarukaSpaceGraphicView: View {
                     HarukaLightningCanvas(score: score, reduceMotion: reduceMotion)
                 }
 
-                // コックピット（元: ContentView の Image("cockpit")。offset y 40・scaleEffect 1.30 × 1.4・80 以上で 8pt 揺れる）
-                if Self.hasCockpitImage {
-                    HarukaShake(active: shakes, amplitude: 8) {
-                        Image("cockpit")
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: geo.size.width, height: geo.size.height)
-                            .offset(y: 40)
-                            .scaleEffect(x: 1.30, y: 1.4)
-                    }
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                HarukaShake(active: shakes, amplitude: 8) {
+                    HarukaCockpitView(score: score)
+                        .frame(width: geo.size.width, height: geo.size.height)
+                        .scaleEffect(x: 1.05, y: 1.15)
+                        .offset(y: 40)
                 }
+                .accessibilityHidden(true)
 
-                // もこりんの座席（元の位置: 幅 0.7・高さ 0.8。ホームでは下部をダッシュボードが覆うため少し上げる）
                 HarukaShake(active: shakes, amplitude: 4) {
                     HarukaMocorinSeatView(pose: mokorinPose)
                         .scaleEffect(min(1.1, max(0.8, geo.size.width / 393)))
                 }
-                .position(x: geo.size.width * 0.74, y: geo.size.height * 0.70)
+                .position(x: geo.size.width * 0.8, y: geo.size.height * 0.89)
                 .accessibilityHidden(true)
 
                 // 赤い重ね（元: ContentView の Color.red.opacity(redOverlayOpacity)）
@@ -112,13 +91,9 @@ struct HarukaSpaceGraphicView: View {
         .accessibilityLabel(accessibilityText)
     }
 
-    /// コックピットの画像があるか（ないときはホームが CockpitFrameCanvas を描く）
-    static let hasCockpitImage: Bool = UIImage(named: "cockpit") != nil
-
-    /// 元の式: 30 以下 青 / 60 以下 黒 / それ以上 赤。未計測は黒
     private var backgroundColor: Color {
         if isStandby { return .black }
-        if score <= 30 { return .blue }
+        if score <= 30 { return Color(red: 0.02, green: 0.10, blue: 0.30) }
         if score <= 60 { return .black }
         return .red
     }
@@ -143,6 +118,303 @@ struct HarukaSpaceGraphicView: View {
         case .underAroused: return "宇宙のグラフィック。星がゆっくり流れている"
         case .optimalTension: return "宇宙のグラフィック。星と隕石が流れている"
         case .overTense: return "宇宙のグラフィック。星が速く流れ、雷が光っている"
+        }
+    }
+}
+
+
+
+private struct HarukaCockpitView: View {
+    let score: Double
+
+    private var frameColor: Color {
+        if score < 33 {
+            return .cyan
+        } else if score < 70 {
+            return .blue
+        } else if score < 90 {
+            return .purple
+        } else {
+            return .red
+        }
+    }
+
+    // コックピットの基本色
+    private let dark = Color(red: 0.015, green: 0.025, blue: 0.07)
+    private let gray = Color(red: 0.035, green: 0.065, blue: 0.13)
+    private let screenGreen = Color(red: 0.015, green: 0.08, blue: 0.16)
+    var body: some View {
+        GeometryReader { geometry in
+            let w = geometry.size.width
+            let h = geometry.size.height
+
+            ZStack {
+                // MARK: - 上部の天井パネル
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: 0))
+                    p.addLine(to: CGPoint(x: w, y: 0))
+                    p.addLine(to: CGPoint(x: w * 0.66, y: h * 0.095))
+                    p.addLine(to: CGPoint(x: w * 0.34, y: h * 0.095))
+                    p.closeSubpath()
+                }
+                .fill(dark)
+
+                // 上部の計器
+                HStack(spacing: 18) {
+                    ForEach(0..<3) { _ in
+                        Circle()
+                            .stroke(Color.gray, lineWidth: 4)
+                            .frame(width: 32, height: 32)
+                    }
+                }
+                .position(x: w * 0.5, y: h * 0.043)
+
+                HStack(spacing: 7) {
+                    ForEach(0..<5) { i in
+                        RoundedRectangle(cornerRadius: 4)
+                            .fill(
+                                i == 0 ? .red :
+                                i == 1 ? .green :
+                                Color.black.opacity(0.6)
+                            )
+                            .frame(width: 15, height: 10)
+                    }
+                }
+                .position(x: w * 0.5, y: h * 0.083)
+                // MARK: - 左側の細い支柱
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.16, y: h * 0.01))
+                    p.addLine(to: CGPoint(x: w * 0.185, y: h * 0.01))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.73))
+                    p.addLine(to: CGPoint(x: w * 0.265, y: h * 0.73))
+                    p.closeSubpath()
+                }
+                .fill(gray)
+
+                // 青い光のライン
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.18, y: h * 0.02))
+                    p.addLine(to: CGPoint(x: w * 0.277, y: h * 0.72))
+                }
+                .stroke(
+                    frameColor.opacity(0.8),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                )
+                .shadow(color: frameColor.opacity(0.7), radius: 5)
+                // MARK: - 右側の細い支柱
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.84, y: h * 0.01))
+                    p.addLine(to: CGPoint(x: w * 0.815, y: h * 0.01))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.73))
+                    p.addLine(to: CGPoint(x: w * 0.735, y: h * 0.73))
+                    p.closeSubpath()
+                }
+                .fill(gray)
+
+                // 青い光のライン
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.82, y: h * 0.02))
+                    p.addLine(to: CGPoint(x: w * 0.723, y: h * 0.72))
+                }
+                .stroke(
+                    frameColor.opacity(0.8),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                )
+                .shadow(color: frameColor.opacity(0.7), radius: 5)
+
+                // MARK: - 左右の下側の斜めフレーム
+                Path { p in
+                    // 左側
+                    p.move(to: CGPoint(x: 0, y: h * 0.57))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w * 0.26, y: h * 0.76))
+                    p.addLine(to: CGPoint(x: 0, y: h * 0.65))
+                    p.closeSubpath()
+
+                    // 右側
+                    p.move(to: CGPoint(x: w, y: h * 0.57))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.76))
+                    p.addLine(to: CGPoint(x: w, y: h * 0.65))
+                    p.closeSubpath()
+                }
+                .fill(gray)
+
+                // MARK: - 斜めフレームの青い発光ライン
+                Path { p in
+                    // 左側のライン
+                    p.move(to: CGPoint(x: 0, y: h * 0.57))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
+
+                    // 右側のライン
+                    p.move(to: CGPoint(x: w, y: h * 0.57))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
+                }
+                .stroke(
+                    frameColor.opacity(0.8),
+                    style: StrokeStyle(lineWidth: 2, lineCap: .round)
+                )
+                .shadow(color: frameColor.opacity(0.7), radius: 5)
+
+                // MARK: - 下部のメインダッシュボード
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.70))
+                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.70))
+                    p.addLine(to: CGPoint(x: w, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w, y: h))
+                    p.addLine(to: CGPoint(x: 0, y: h))
+                    p.closeSubpath()
+                }
+                .fill(dark)
+
+                // MARK: - 左側の操作パネル
+                VStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(screenGreen)
+                        .overlay {
+                            VStack {
+                                Image(systemName: "waveform.path")
+                                    .font(.system(size: 35, weight: .bold))
+                                    .foregroundColor(.green)
+                                Spacer()
+                                HStack {
+                                    ForEach(0..<3) { _ in
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(.green.opacity(0.7))
+                                            .frame(width: 9, height: 25)
+                                    }
+                                }
+                            }
+                            .padding(10)
+                        }
+
+                    HStack(spacing: 5) {
+                        ForEach(0..<3) { i in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(i == 1 ? .green : .red)
+                                .frame(width: 14, height: 20)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(width: w * 0.29, height: h * 0.15)
+                .background(gray)
+                .rotationEffect(.degrees(-20))
+                .position(x: w * 0.13, y: h * 0.79)
+
+                // MARK: - 右側の操作パネル
+                VStack(spacing: 8) {
+                    RoundedRectangle(cornerRadius: 5)
+                        .fill(screenGreen)
+                        .overlay {
+                            VStack {
+                                Image(systemName: "circle.circle")
+                                    .font(.system(size: 35, weight: .bold))
+                                    .foregroundColor(.green)
+                                Spacer()
+                                HStack {
+                                    ForEach(0..<3) { _ in
+                                        RoundedRectangle(cornerRadius: 2)
+                                            .fill(.green.opacity(0.7))
+                                            .frame(width: 9, height: 25)
+                                    }
+                                }
+                            }
+                            .padding(10)
+                        }
+
+                    HStack(spacing: 5) {
+                        ForEach(0..<3) { i in
+                            RoundedRectangle(cornerRadius: 3)
+                                .fill(i == 1 ? .green : .red)
+                                .frame(width: 14, height: 20)
+                        }
+                    }
+                }
+                .padding(10)
+                .frame(width: w * 0.29, height: h * 0.15)
+                .background(gray)
+                .rotationEffect(.degrees(20))
+                .position(x: w * 0.87, y: h * 0.79)
+
+                // MARK: - 中央のメインモニター土台
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.36, y: h * 0.66))
+                    p.addLine(to: CGPoint(x: w * 0.64, y: h * 0.66))
+                    p.addLine(to: CGPoint(x: w * 0.70, y: h * 0.87))
+                    p.addLine(to: CGPoint(x: w * 0.30, y: h * 0.87))
+                    p.closeSubpath()
+                }
+                .fill(gray)
+
+                // 中央の画面
+                RoundedRectangle(cornerRadius: 9)
+                    .fill(screenGreen)
+                    .overlay {
+                        VStack(spacing: 12) {
+                            HStack {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    ForEach(0..<3) { _ in
+                                        Capsule()
+                                            .fill(.green.opacity(0.7))
+                                            .frame(width: 55, height: 5)
+                                    }
+                                }
+                                Spacer()
+                                Image(systemName: "circle.circle")
+                                    .font(.system(size: 42))
+                                    .foregroundColor(.green.opacity(0.7))
+                            }
+
+                            HStack {
+                                Image(systemName: "chart.bar.fill")
+                                    .font(.system(size: 28))
+                                    .foregroundColor(.green)
+                                Spacer()
+                                Image(systemName: "waveform")
+                                    .font(.system(size: 30))
+                                    .foregroundColor(.green)
+                            }
+                        }
+                        .padding(14)
+                    }
+                    .frame(width: w * 0.30, height: h * 0.105)
+                    .position(x: w * 0.5, y: h * 0.765)
+
+                // MARK: - 中央モニター下の操作レバー
+                Capsule()
+                    .fill(Color.black.opacity(0.8))
+                    .frame(width: 35, height: h * 0.11)
+                    .position(x: w * 0.5, y: h * 0.91)
+
+                Circle()
+                    .fill(.red)
+                    .frame(width: 20, height: 20)
+                    .position(x: w * 0.5, y: h * 0.865)
+
+                // MARK: - 床のオレンジライン
+                Path { p in
+                    p.move(to: CGPoint(x: 0, y: h * 0.91))
+                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.82))
+                    p.move(to: CGPoint(x: w, y: h * 0.91))
+                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.82))
+                }
+                .stroke(
+                    Color.orange.opacity(0.7),
+                    style: StrokeStyle(lineWidth: 4, lineCap: .round)
+                )
+
+                // MARK: - 下部の床
+                Path { p in
+                    p.move(to: CGPoint(x: w * 0.30, y: h))
+                    p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.91))
+                    p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.91))
+                    p.addLine(to: CGPoint(x: w * 0.70, y: h))
+                    p.closeSubpath()
+                }
+                .fill(gray.opacity(0.8))
+            }
         }
     }
 }
@@ -204,7 +476,7 @@ struct HarukaStarfieldCanvas: View {
         return Color(hue: max(0, 0.13 - (t - 0.70) / 0.30 * 0.13), saturation: 0.9, brightness: 1.0)
     }
 
-    static let hasMeteorImage: Bool = UIImage(named: "inseki") != nil
+    private static let meteorImage = UIImage(named: "watermark") ?? UIImage(named: "inseki")
 
     private var starOpacity: Double {
         standby ? 0.5 : 0.75 + 0.25 * min(1, max(0, confidence))
@@ -249,8 +521,11 @@ struct HarukaStarfieldCanvas: View {
                     }
                 }
 
-                // 隕石（元: 画像 "inseki"。元と同じ向き・回転で描く。画像がなければ図形）
-                let inseki: GraphicsContext.ResolvedImage? = Self.hasMeteorImage ? context.resolve(Image("inseki")) : nil
+                if !standby {
+                    drawPlanet(in: context, size: size, time: time)
+                }
+
+                let meteor = Self.meteorImage.map { context.resolve(Image(uiImage: $0)) }
                 for i in 0..<meteorCount {
                     let seed = Double(i * 137 + 1000)
                     let x3d = CGFloat(sin(seed * 15.23) * 350)
@@ -263,12 +538,12 @@ struct HarukaStarfieldCanvas: View {
                     let y = centerY + y3d * perspective
                     let meteorSize = min(max(8, perspective * 80), 100)
                     let center = CGPoint(x: x + meteorSize / 2, y: y + meteorSize / 2)
-                    if let inseki {
+                    if let meteor {
                         context.drawLayer { layer in
                             layer.translateBy(x: center.x, y: center.y)
                             if x > centerX { layer.scaleBy(x: -1, y: 1) }
                             layer.rotate(by: .radians(Double.pi / 6))
-                            layer.draw(inseki, in: CGRect(x: -meteorSize / 2, y: -meteorSize / 2, width: meteorSize, height: meteorSize))
+                            layer.draw(meteor, in: CGRect(x: -meteorSize / 2, y: -meteorSize / 2, width: meteorSize, height: meteorSize))
                         }
                     } else {
                         Self.drawMeteor(in: &context, center: center, size: meteorSize, seed: i,
@@ -278,6 +553,97 @@ struct HarukaStarfieldCanvas: View {
             }
         }
         .ignoresSafeArea()
+    }
+
+    private func drawPlanet(in context: GraphicsContext, size: CGSize, time: Double) {
+        // 現在何番目の惑星かを計算
+        let planetNumber = Int(
+            (time * 200 * speed / 1000).rounded(.down)
+        )
+
+        // 惑星ごとに異なる位置を設定
+        let seed = Double(planetNumber * 137 + 5000)
+
+        // 惑星が画面中央に出ないように位置を調整
+        let x3d = CGFloat(sin(seed * 12.9898) * 500 + 250)
+        let y3d = CGFloat(cos(seed * 78.233) * 400)
+
+        // 奥から手前へ移動
+        var z = 1000 - (
+            time * 200 * speed
+        ).truncatingRemainder(dividingBy: 1000)
+
+        if z < 1 {
+            z = 1
+        }
+
+        let perspective = CGFloat(400 / z)
+
+        let planetX = size.width / 2 + x3d * perspective
+        let planetY = size.height / 2 + y3d * perspective
+
+        // 惑星の大きさ
+        let planetSize = min(
+            max(35, perspective * 220),
+            240
+        )
+
+        let planetRect = CGRect(
+            x: planetX - planetSize / 2,
+            y: planetY - planetSize / 2,
+            width: planetSize,
+            height: planetSize
+        )
+
+        // 惑星の種類ごとに色を変更
+        let colors: [Color]
+
+        switch planetNumber % 5 {
+        case 0:
+            colors = [.cyan, .blue, .purple, .black]
+        case 1:
+            colors = [.orange, .red, .purple, .black]
+        case 2:
+            colors = [.green, .teal, .blue, .black]
+        case 3:
+            colors = [.pink, .purple, .indigo, .black]
+        default:
+            colors = [.yellow, .orange, .brown, .black]
+        }
+
+        // 輪のある惑星
+        if planetNumber % 2 == 0 {
+            var ring = Path()
+
+            ring.addEllipse(
+                in: CGRect(
+                    x: planetX - planetSize * 0.85,
+                    y: planetY - planetSize * 0.22,
+                    width: planetSize * 1.7,
+                    height: planetSize * 0.44
+                )
+            )
+
+            context.stroke(
+                ring,
+                with: .color(colors[0].opacity(0.7)),
+                lineWidth: max(2, planetSize * 0.035)
+            )
+        }
+
+        // 惑星本体
+        context.fill(
+            Path(ellipseIn: planetRect),
+            with: .radialGradient(
+                Gradient(colors: colors),
+                center: CGPoint(
+                    x: planetX - planetSize * 0.2,
+                    y: planetY - planetSize * 0.2
+                ),
+                startRadius: 1,
+                endRadius: planetSize * 0.8
+            )
+        )
     }
 
     /// 隕石の図形: でこぼこの岩・クレーター・中心（奥）側へのびる尾。seed で形を固定する
