@@ -26,11 +26,9 @@ struct HomeView: View {
     @State private var openAcuteCheckInAfterDismiss = false
     /// 緊張の高まりの知らせ（状態が高い緊張に変わったときだけ数秒表示）
     @State private var buttonPulse: Bool    = false
+    @State private var popupVisible = false
     #if DEBUG
-    @State private var showDebugDiagnostics = false
-    #endif
-    #if DEBUG && targetEnvironment(simulator)
-    @State private var showSimulatorDemoControls = false
+    @State private var showDemoControls = false
     @AppStorage("sim_demo_override_enabled") private var simDemoOverrideEnabled = false
     @AppStorage("sim_demo_bpm")             private var simDemoBPM:             Double = 72.0
     @AppStorage("sim_demo_score")           private var simDemoScore:           Double = 12.0
@@ -42,7 +40,7 @@ struct HomeView: View {
     // 旧HR・SDNN式や心拍による表示下限で上書きしない。
     private var displayInput: GraphicInput {
         let base = viewModel.graphicInput
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG
         if viewModel.isMockMode, simDemoOverrideEnabled {
             let demoScore = min(100, max(0, simDemoScore))
             return GraphicInput(score: demoScore, confidence: base.confidence,
@@ -161,8 +159,8 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { geo in
             let availH   = geo.size.height
-            let graphicH = availH * 0.79
-            let dashH    = availH * 0.21
+            let dashH = max(196, availH * 0.21)
+            let graphicH = max(0, availH - dashH)
 
             ZStack(alignment: .top) {
                 // 1. 宇宙背景
@@ -170,20 +168,21 @@ struct HomeView: View {
 
                 // 2. 宇宙グラフィック（HarukaSasaki-bit さん PR #15）。
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
-                GraphicHostView(input: displayInput)
+                if GraphicStyle.current == .haruka {
+                    HarukaSpaceGraphicView(input: displayInput, showsSeat: !popupVisible,
+                                           reservedBottom: dashH)
+                        .environment(\.graphicDataStatus, graphicDataStatus)
+                        .ignoresSafeArea()
+                } else {
+                    ZStack {
+                        GraphicHostView(input: displayInput)
+                        CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+                    }
                     .environment(\.graphicDataStatus, graphicDataStatus)
-                    .frame(maxWidth: .infinity)
                     .frame(height: graphicH)
                     .clipped()
                     .ignoresSafeArea(edges: .top)
                     .allowsHitTesting(false)
-
-                // 3. 従来表示用の窓枠。Haruka の画面には専用のコックピットがある
-                if GraphicStyle.current == .classic {
-                    CockpitFrameCanvas(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
-                        .frame(height: graphicH)
-                        .ignoresSafeArea(edges: .top)
-                        .allowsHitTesting(false)
                 }
 
                 // 4. ヘッダー上端グラデーション (可読性確保)
@@ -199,21 +198,23 @@ struct HomeView: View {
                 .ignoresSafeArea(edges: .top)
                 .allowsHitTesting(false)
 
-                // 5. グラフィック→コックピット境界グラデーション
-                VStack(spacing: 0) {
-                    Spacer()
-                    LinearGradient(
-                        colors: [.clear,
-                                 Color(red: 0.02, green: 0.04, blue: 0.12).opacity(0.55),
-                                 Color(red: 0.04, green: 0.06, blue: 0.16).opacity(0.90),
-                                 Color(red: 0.04, green: 0.07, blue: 0.18)],
-                        startPoint: .top, endPoint: .bottom
-                    )
-                    .frame(height: 60)
+                // 従来の背景と下部パネルの境界だけを暗くする。
+                if GraphicStyle.current == .classic {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        LinearGradient(
+                            colors: [.clear,
+                                     Color(red: 0.02, green: 0.04, blue: 0.12).opacity(0.55),
+                                     Color(red: 0.04, green: 0.06, blue: 0.16).opacity(0.90),
+                                     Color(red: 0.04, green: 0.07, blue: 0.18)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 60)
+                    }
+                    .frame(height: graphicH)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
                 }
-                .frame(height: graphicH)
-                .ignoresSafeArea(edges: .top)
-                .allowsHitTesting(false)
 
                 // 5c'. 現在の状態（大きな数値・状態・データの種類）。グラフィックの中央を隠さないよう左上に置く
                 HStack {
@@ -264,6 +265,7 @@ struct HomeView: View {
                         isHyperTension: isHyperTensionState,
                         score: displayInput.score,
                         hasScore: hasDisplayData,
+                        isVisible: $popupVisible,
                         onTapNavigateToGuide: {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
                                 selectedTab = 1
@@ -311,30 +313,15 @@ struct HomeView: View {
             .environmentObject(viewModel)
         }
         #if DEBUG
-        .sheet(isPresented: $showDebugDiagnostics) {
+        .sheet(isPresented: $showDemoControls) {
             NavigationStack {
-                DebugDiagnosticsView()
-                    .environmentObject(viewModel)
-                    .navigationTitle("診断")
-                    .toolbar {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("閉じる") { showDebugDiagnostics = false }
-                        }
-                    }
-            }
-            .preferredColorScheme(.dark)
-        }
-        #endif
-        #if DEBUG && targetEnvironment(simulator)
-        .sheet(isPresented: $showSimulatorDemoControls) {
-            NavigationStack {
-                SimulatorDemoControlsView()
+                GraphicDemoControlsView()
                     .environmentObject(viewModel)
                     .navigationTitle("DEMO CONTROLS")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
-                            Button("閉じる") { showSimulatorDemoControls = false }
+                            Button("閉じる") { showDemoControls = false }
                         }
                     }
             }
@@ -400,21 +387,27 @@ struct HomeView: View {
 
             Spacer()
 
-            // 右: 設定（Simulator+DEBUGのみ長押しでデモ操作パネルを開く。実機では長押し無効）
-            Button { navManager.navigate(to: .settings) } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 14, weight: .light))
-                    .foregroundStyle(Color.white.opacity(0.38))
-                    .frame(width: 36, height: 36)
-            }
-            .buttonStyle(.plain)
-            #if DEBUG && targetEnvironment(simulator)
-            .simultaneousGesture(
-                LongPressGesture(minimumDuration: 1.5).onEnded { _ in
-                    showSimulatorDemoControls = true
-                }
-            )
-            #endif
+            Image(systemName: "gearshape")
+                .font(.system(size: 14, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.80))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #if DEBUG
+                .gesture(LongPressGesture(minimumDuration: 0.8)
+                    .exclusively(before: TapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first: showDemoControls = true
+                        case .second: navManager.navigate(to: .settings)
+                        }
+                    })
+                #else
+                .onTapGesture { navManager.navigate(to: .settings) }
+                #endif
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("設定")
+                .accessibilityIdentifier("home_settings")
+                .accessibilityAction { navManager.navigate(to: .settings) }
         }
         .frame(height: 36)
     }
@@ -423,7 +416,12 @@ struct HomeView: View {
 
     private func cockpitConsole(dashH: CGFloat) -> some View {
         ZStack {
-            MetalPanelBackground(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+            if GraphicStyle.current == .classic {
+                MetalPanelBackground(scoreIntensity: scoreIntensity, buttonPulse: buttonPulse)
+            } else {
+                LinearGradient(colors: [.clear, .black.opacity(0.62)], startPoint: .top, endPoint: .bottom)
+                    .allowsHitTesting(false)
+            }
 
             VStack(spacing: 0) {
                 panelTopRip
@@ -489,7 +487,7 @@ struct HomeView: View {
     private var pulseInstrument: some View {
         let ac = accentColor
         let hrText = heartRateText
-        let hasData = hasRealHR
+        let hasData = !isDemoMode && hasRealHR
 
         return ZStack(alignment: .topLeading) {
             Canvas { ctx, size in
@@ -543,7 +541,7 @@ struct HomeView: View {
                         .foregroundStyle(ac.opacity(0.62))
                         .tracking(1.5)
                     // 実測がないときの "72" は固定のデモ値。実測と混同しないよう明示する
-                    if !hasData && isDemoMode {
+                    if isDemoMode {
                         Text("DEMO")
                             .font(.system(size: 7, weight: .bold, design: .monospaced))
                             .foregroundStyle(Color.orange)
@@ -962,7 +960,7 @@ struct HomeView: View {
     }
 
     private var heartRateText: String {
-        #if DEBUG && targetEnvironment(simulator)
+        #if DEBUG
         if viewModel.isMockMode, simDemoOverrideEnabled { return String(format: "%.0f", simDemoBPM) }
         if viewModel.isMockMode, let str = ProcessInfo.processInfo.environment["DEMO_HEART_RATE"],
            let val = Double(str) { return String(format: "%.0f", val) }
@@ -1556,10 +1554,10 @@ struct CockpitLeverNav: View {
     }
 }
 
-// MARK: - Simulator Demo Controls
+// MARK: - Debug Demo Controls
 
-#if DEBUG && targetEnvironment(simulator)
-private struct SimulatorDemoControlsView: View {
+#if DEBUG
+struct GraphicDemoControlsView: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
 
     @AppStorage("sim_demo_override_enabled") private var overrideEnabled = false
@@ -1594,31 +1592,40 @@ private struct SimulatorDemoControlsView: View {
 
                 // ── ヘッダー
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("SIMULATOR DEMO CONTROLS")
+                    Text("デモ数値の変更")
                         .font(.system(size: 11, weight: .bold, design: .monospaced))
                         .foregroundStyle(Color.cyan.opacity(0.88))
                         .tracking(1.5)
-                    Text("Simulator only. Not compiled into device builds.")
+                    Text("デモ用の心拍数とスコアをホームと改善画面に表示します。")
                         .font(.system(size: 10, weight: .regular, design: .monospaced))
                         .foregroundStyle(Color.white.opacity(0.35))
                 }
 
                 Divider().background(Color.cyan.opacity(0.25))
 
+                Toggle("デモモード", isOn: Binding(
+                    get: { viewModel.isMockMode },
+                    set: { viewModel.setMockMode($0) }
+                ))
+                .disabled(viewModel.isAcuteSessionRunning)
+                .accessibilityIdentifier("graphic_demo_mode")
+
                 // ── Demo Override トグル
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("DEMO OVERRIDE")
+                        Text("デモ数値を指定")
                             .font(.system(size: 11, weight: .semibold, design: .monospaced))
                             .foregroundStyle(overrideEnabled ? Color.cyan : Color.white.opacity(0.55))
                             .tracking(1)
-                        Text(!viewModel.isMockMode ? "実測中：上書きは無効" : overrideEnabled ? "ON — demo values active" : "OFF — ViewModel values")
+                        Text(!viewModel.isMockMode ? "デモモードで変更できます" : overrideEnabled ? "ON — demo values active" : "OFF — ViewModel values")
                             .font(.system(size: 9, weight: .regular, design: .monospaced))
                             .foregroundStyle(Color.white.opacity(0.35))
                     }
                     Spacer()
                     Toggle("", isOn: $overrideEnabled).labelsHidden().tint(.cyan)
                         .disabled(!viewModel.isMockMode)
+                        .accessibilityLabel("デモ数値を指定")
+                        .accessibilityIdentifier("graphic_demo_override")
                 }
 
                 Divider().background(Color.white.opacity(0.08))
@@ -1695,7 +1702,7 @@ private struct SimulatorDemoControlsView: View {
                             infoRow("BPM",           overrideIsActive ? String(format: "%.0f", demoBPM) : "—")
                             infoRow("raw score",     String(format: "%.0f", viewModel.graphicInput.score))
                             infoRow("display score", String(format: "%.0f", displayScore))
-                            infoRow("source",        overrideIsActive ? "simulator demo" : "ViewModel")
+                            infoRow("source",        overrideIsActive ? "demo" : "ViewModel")
                         }
                     }
                     .padding(14)

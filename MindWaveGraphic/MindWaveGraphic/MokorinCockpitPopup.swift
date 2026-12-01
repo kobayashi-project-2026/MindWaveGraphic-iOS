@@ -14,9 +14,9 @@ struct MokorinCockpitPopupView: View {
     let score: Double
     /// スコアがあるか（未計測のときは、状態を言わずに計測をすすめる。2026-11-24 統合）
     var hasScore: Bool = true
+    @Binding var isVisible: Bool
     let onTapNavigateToGuide: () -> Void
 
-    @State private var isVisible = false
     @State private var speechText = "いい調子だね！このペースでいこう！"
     @State private var mokorinPose = MokorinPose()
     @State private var hideTask: Task<Void, Never>?
@@ -50,6 +50,8 @@ struct MokorinCockpitPopupView: View {
         // 右画面外からひょこっと横スライドで登場・退場
         .offset(x: isVisible ? 0 : 340)
         .opacity(isVisible ? 1 : 0)
+        .allowsHitTesting(isVisible)
+        .accessibilityHidden(!isVisible)
         .animation(.spring(response: 0.48, dampingFraction: 0.78), value: isVisible)
         .onAppear {
             mokorinPose = mokorinPose.with(.happy, .wave)

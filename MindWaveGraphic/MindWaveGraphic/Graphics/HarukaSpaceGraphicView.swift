@@ -43,6 +43,8 @@ extension EnvironmentValues {
 
 struct HarukaSpaceGraphicView: View {
     let input: GraphicInput
+    var showsSeat = true
+    var reservedBottom: CGFloat = 0
 
     @Environment(\.graphicDataStatus) private var dataStatus
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -72,12 +74,16 @@ struct HarukaSpaceGraphicView: View {
                 }
                 .accessibilityHidden(true)
 
-                HarukaShake(active: shakes, amplitude: 4) {
-                    HarukaMocorinSeatView(pose: mokorinPose)
-                        .scaleEffect(min(1.1, max(0.8, geo.size.width / 393)))
+                if showsSeat {
+                    let scale = min(1.1, max(0.8, geo.size.width / 393))
+                    HarukaShake(active: shakes, amplitude: 4) {
+                        HarukaMocorinSeatView(pose: mokorinPose)
+                            .scaleEffect(scale)
+                    }
+                    .position(x: geo.size.width * 0.8,
+                              y: min(geo.size.height * 0.89, geo.size.height - reservedBottom - 60 * scale))
+                    .accessibilityHidden(true)
                 }
-                .position(x: geo.size.width * 0.8, y: geo.size.height * 0.89)
-                .accessibilityHidden(true)
 
                 // 赤い重ね（元: ContentView の Color.red.opacity(redOverlayOpacity)）
                 Color.red
