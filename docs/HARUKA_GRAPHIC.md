@@ -5,26 +5,26 @@
 （`Graphics/SpaceshipStateGraphicView.swift` の StarfieldView・LightningView・MocorinSeatView）。
 元のブランチは変更していない。移植先: `Graphics/HarukaSpaceGraphicView.swift`。
 
+2026-12-02 に [PR #15](https://github.com/kobayashi-project-2026/MindWaveGraphic-iOS/pull/15) の `014d590..219b7be` を統合した。ホームの既定表示と改善ガイドのコックピットは、どちらも [HarukaSpaceGraphicView.swift](../MindWaveGraphic/MindWaveGraphic/Graphics/HarukaSpaceGraphicView.swift) を使う。統合版で演出を更新するときはこのファイルを編集する。
+
 ## 採用した要素
+
 | 要素 | 元 | 本番での動き |
 |---|---|---|
 | 星空（800 個・奥から手前へ流れる・軌跡） | StarfieldView | 速さ = 0.2 + スコア/100 × 2.5（元の式）。スコア 30 超で軌跡。色: 低い=青白い / 中=白 / 高い=暖色 |
-| 隕石 | StarfieldView | 33 未満 0 個・70 未満 20 個・70 以上 40 個（元の式）。速さもスコアで変わる |
+| 惑星 | StarfieldView | 5 種類の配色で奥から手前へ流れ、1 個おきに輪が付く |
+| 背景 | ContentView | スコア 30 以下は濃紺、30 超〜60 は黒、60 超は赤。未計測は黒 |
+| コックピット | CockpitView | SwiftUI で計器と窓枠を描く。窓枠の光は 33 未満で水色、33 以上で青、70 以上で紫、90 以上で赤。80 以上では左右に揺れる |
+| 隕石 | StarfieldView | 33 未満 0 個・70 未満 20 個・70 以上 40 個（元の式）。速度はスコアに連動する。統合版の画像は `inseki`。PR が参照する `watermark` が追加された場合はそちらを優先し、両方ともない場合は図形を描く。 |
 | 雷 | LightningView | 70 以上で表示。80 未満=水色・短い / 90 未満=紫・枝分かれ / 90 以上=白・長い＋弱い画面フラッシュ（元の式） |
-| もこりんの座席 | MocorinSeatView | 元の形・色のまま。友達制作のもこりん（`MokorinAvatarView`。原本は変更しない）を座らせる |
-
-## 採用できなかった要素・置き換え
-- **画像 `inseki`（隕石）・`cockpit`・`ship`**: リポジトリ（全ブランチの履歴）に画像がない。隕石は Canvas の図形（でこぼこの岩・クレーター・尾）で描いた。
-  コックピットはホーム既存の `CockpitFrameCanvas`（窓枠）をそのまま使う。画像を受け取ったら Assets.xcassets に追加して置き換えられる
-- **「STATUS : NORMAL / TENSION」の表示**: 未計測を NORMAL と断定しないため出さない（状態はホームの状態カードが表示）
-- **Slider・@State のスコア**: 本番の入力には使わない。`#Preview` の確認用だけに残した
+| もこりんの座席 | MocorinSeatView | 画面幅の 80%、高さの 89% の位置に配置し、チーム制作のもこりん（`MokorinAvatarView`）を座らせる |
 
 ## 本番のデータとの接続
 - 入力は `GraphicInput`（score 0〜100・confidence・state）だけ。`GraphicHostView` → `GraphicPlugin` → `TeamGraphicView` → `HarukaSpaceGraphicView`
 - 値の出どころ（`GraphicDataStatus`: 未計測 / デモ / 試作スコア / 実測）はホームが環境値で渡す。GraphicInput・計算式・HealthKit・WatchConnectivity は変更していない
-- 未計測: 星がゆっくり流れるだけの待機表示（隕石・雷・軌跡なし）
+- 未計測: 星がゆっくり流れるだけの待機表示。座席のもこりんは眠そうな表情になり、惑星・隕石・雷・軌跡は休止する
 - confidence が低いほど星を少し暗くする
-- 視差効果を減らす（Reduce Motion）: 星を遅くし、雷は点滅させずに薄く表示、画面のフラッシュなし
+- 視差効果を減らす（Reduce Motion）: 星・惑星・隕石の移動を遅くする。座席と窓枠の揺れを止め、雷を薄い静止表示にする。画面のフラッシュも停止する
 
 ## 切り替え
 - 既定: 新しいグラフィック（`haruka`）
@@ -34,6 +34,5 @@
 - 従来のグラフィックのときは、状態カードに小さなもこりんを表示する（新しいグラフィックでは座席に座っているため出さない）
 
 ## スコア別の確認（シミュレーター）
-シミュレーターのデモ値（既存の `sim_demo_override_enabled` / `sim_demo_score`）で確認:
-`xcrun simctl spawn "Audit iPhone 17 Pro" defaults write com.kobayashiproject2026.mindwavegraphic sim_demo_override_enabled -bool YES` と
-`... sim_demo_score -float 85` → アプリを起動し直す（デモ値。実測ではない）。終わったら `-bool NO`。
+
+Debug ビルドのホームで Mock モードにし、シミュレーターのデモ設定で `DEMO OVERRIDE` をオンにする。スコアを 20 → 50 → 85 → 95 と変えると、背景と窓枠の色、隕石、雷、揺れを順に確認できる。確認後は `DEMO OVERRIDE` をオフにする。
