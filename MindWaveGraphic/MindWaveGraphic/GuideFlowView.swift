@@ -236,11 +236,6 @@ struct GuideFlowView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     
-#if DEBUG
-    @AppStorage("sim_demo_override_enabled") private var simDemoOverrideEnabled = false
-    @AppStorage("sim_demo_bpm")             private var simDemoBPM:             Double = 72.0
-    @AppStorage("sim_demo_score")           private var simDemoScore:           Double = 12.0
-#endif
     
     // MARK: - Custom Init
     
@@ -567,10 +562,10 @@ struct GuideFlowView: View {
         /// 実測の心拍（デモのときだけシミュレーターのデモ心拍を使う。1223 の仕様に合わせてデモ値は Mock 中に限定）
         private var guideHeartRateNumeric: Double {
 #if DEBUG
-            if viewModel.isMockMode, simDemoOverrideEnabled { return simDemoBPM }
             if viewModel.isMockMode, let str = ProcessInfo.processInfo.environment["DEMO_HEART_RATE"],
                let val = Double(str) { return val }
 #endif
+            if viewModel.isMockMode { return viewModel.cockpitPulse(now: Date()).bpm(at: Date()) ?? 0 }
             if let w = viewModel.latestWatchHeartRate { return w }
             if viewModel.didFetchHeartRate { return viewModel.currentHeartRate }
             return 0
@@ -579,11 +574,6 @@ struct GuideFlowView: View {
         /// 実施画面の背景の強さ。分析結果（急性緊張スコア・デモ）をそのまま使う。
         /// 心拍数による表示の下限は使わない（2026-11-24 統合。1223 の仕様: 実測の値を表示で上書きしない）
         private var sessionScoreIntensity: Double {
-#if DEBUG
-            if viewModel.isMockMode, simDemoOverrideEnabled {
-                return min(max(simDemoScore / 100.0, 0), 1)
-            }
-#endif
             return min(max(viewModel.graphicInput.score / 100.0, 0), 1)
         }
         
@@ -2787,18 +2777,11 @@ private struct InteractiveToolContainerView: View {
 struct GuideMiniStateWindow: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
 
-    #if DEBUG
-    @AppStorage("sim_demo_override_enabled") private var simDemoOverrideEnabled = false
-    @AppStorage("sim_demo_score")           private var simDemoScore:           Double = 12.0
-    #endif
 
     /// スコアがあるか（デモ値、または急性緊張スコアの結果）
     private var hasScore: Bool { viewModel.isMockMode || viewModel.acuteResult != nil }
 
     private var score01: Double {
-        #if DEBUG
-        if viewModel.isMockMode, simDemoOverrideEnabled { return min(max(simDemoScore / 100.0, 0), 1) }
-        #endif
         return min(max(viewModel.graphicInput.score / 100.0, 0), 1)
     }
 
@@ -3600,20 +3583,9 @@ private struct MWIntegratedCockpitOverlay: View {
     let onClose: () -> Void
     let onHome: (() -> Void)?
 
-    #if DEBUG
-    @AppStorage("sim_demo_override_enabled") private var overrideEnabled = false
-    @AppStorage("sim_demo_score") private var demoScore = 12.0
-    #endif
 
     private var displayInput: GraphicInput {
-        let input = viewModel.graphicInput
-        #if DEBUG
-        if viewModel.isMockMode, overrideEnabled {
-            let score = min(100, max(0, demoScore))
-            return GraphicInput(score: score, confidence: input.confidence, state: MindState.from(score: score))
-        }
-        #endif
-        return input
+        viewModel.graphicInput
     }
 
     var body: some View {

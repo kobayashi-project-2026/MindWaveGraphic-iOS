@@ -80,8 +80,7 @@ struct SettingsView: View {
                             .accessibilityLabel("アカウント設定を開く")
                         }
 
-                        #if DEBUG
-                        MindWaveCyberPanel(title: "デバッグ") {
+                        MindWaveCyberPanel(title: "コックピット") {
                             NavigationLink {
                                 GraphicDemoControlsView().navigationTitle("デモ数値の変更")
                             } label: {
@@ -89,6 +88,7 @@ struct SettingsView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .frame(minHeight: 44)
                             }
+                            #if DEBUG
                             Divider().background(MindWaveCyberTheme.borderColor)
                             NavigationLink {
                                 DebugDiagnosticsView().navigationTitle("診断")
@@ -97,8 +97,8 @@ struct SettingsView: View {
                                     .frame(maxWidth: .infinity, alignment: .leading)
                                     .frame(minHeight: 44)
                             }
+                            #endif
                         }
-                        #endif
 
                         // ── デバイス連携 ───────────────────────────────
                         MindWaveCyberPanel(title: "DEVICE LINK") {

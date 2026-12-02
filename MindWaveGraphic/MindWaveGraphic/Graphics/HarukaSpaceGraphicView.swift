@@ -124,15 +124,27 @@ extension HarukaSpaceGraphicView {
 }
 
 enum CockpitPulse: Equatable {
-    case waiting, live(TimedValue), demo(Double)
+    case waiting, watch(TimedValue), healthKit(TimedValue), demo(Double)
+
+    var reading: TimedValue? {
+        switch self {
+        case .watch(let reading), .healthKit(let reading): return reading
+        default: return nil
+        }
+    }
 
     func bpm(at now: Date) -> Double? {
+        if case .demo(let value) = self { return value }
+        guard let reading, (0...ActiveSampleSelector.watchLiveExpiry).contains(now.timeIntervalSince(reading.measuredAt)) else { return nil }
+        return reading.value
+    }
+
+    func sourceLabel(at now: Date) -> String {
         switch self {
-        case .waiting: return nil
-        case .demo(let value): return value
-        case .live(let reading):
-            let age = now.timeIntervalSince(reading.measuredAt)
-            return (0...ActiveSampleSelector.watchLiveExpiry).contains(age) ? reading.value : nil
+        case .waiting: return "受信待ち"
+        case .demo: return "デモ心拍"
+        case .watch: return bpm(at: now) == nil ? "Watch 前回値" : "Watch 受信"
+        case .healthKit: return bpm(at: now) == nil ? "ヘルスケア 前回値" : "ヘルスケア"
         }
     }
 }
@@ -143,20 +155,9 @@ extension EnvironmentValues {
 
 struct CockpitPulseFeed: ViewModifier {
     @EnvironmentObject private var model: MindWaveViewModel
-    #if DEBUG
-    @AppStorage("sim_demo_override_enabled") private var overrideEnabled = false
-    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
-    #endif
-
-    private var signal: CockpitPulse {
-        #if DEBUG
-        if model.isMockMode && overrideEnabled { return .demo(demoBPM) }
-        #endif
-        return model.cockpitHeartRate(now: Date()).map(CockpitPulse.live) ?? .waiting
-    }
 
     func body(content: Content) -> some View {
-        content.environment(\.cockpitPulse, signal)
+        content.environment(\.cockpitPulse, model.cockpitPulse(now: Date()))
     }
 }
 
@@ -216,6 +217,24 @@ private struct HarukaCockpitView: View {
             let h = geometry.size.height
 
             ZStack {
+                if !showsCenterMonitor {
+                    Canvas { context, size in
+                        let center = CGPoint(x: size.width / 2, y: size.height * 0.60)
+                        var sight = Path()
+                        for direction: CGFloat in [-1, 1] {
+                            for index in 0..<4 {
+                                let x = center.x + direction * CGFloat(15 + index * 8)
+                                sight.move(to: CGPoint(x: x, y: center.y))
+                                sight.addLine(to: CGPoint(x: x, y: center.y - (index == 0 ? 5 : 2)))
+                            }
+                            sight.move(to: CGPoint(x: center.x + direction * 28, y: center.y + 8))
+                            sight.addLine(to: CGPoint(x: center.x + direction * 10, y: center.y + 8))
+                            sight.addLine(to: CGPoint(x: center.x + direction * 5, y: center.y + 13))
+                        }
+                        context.stroke(sight, with: .color(frameColor.opacity(0.55)), lineWidth: 1)
+                    }
+                    .accessibilityHidden(true)
+                }
                 // MARK: - 上部の天井パネル
                 Path { p in
                     p.move(to: CGPoint(x: 0, y: 0))

@@ -199,20 +199,25 @@ final class MindWaveViewModel: ObservableObject {
         lastAnalysisResult.map { AnalysisResultDTO(result: $0, context: measurementContext) }
     }
 
-    /// Latest paired BPM and measurement time for the cockpit (independent of tension scoring).
-    func cockpitHeartRate(now: Date) -> TimedValue? {
-        guard !isMockMode else { return nil }
-        if let selected = selectActiveSample(now: now),
-           let bpm = selected.sample.heartRate, let date = selected.heartRateMeasuredAt,
-           (35...220).contains(bpm), (0...Self.watchLiveExpirySeconds).contains(now.timeIntervalSince(date)) {
-            return TimedValue(value: bpm, measuredAt: date)
+    /// A Watch packet takes priority while fresh. After that the dial holds the newest
+    /// measured value with its original source and timestamp.
+    func cockpitPulse(now: Date) -> CockpitPulse {
+        if isMockMode { return latestMockSample?.heartRate.map(CockpitPulse.demo) ?? .waiting }
+        let watch = latestWatchSample.flatMap { sample in
+            sample.heartRate.map { TimedValue(value: $0, measuredAt: sample.timestamp) }
         }
-        // During a session HealthKit can deliver discrete beats through the acute engine first.
-        if isAcuteSessionRunning, didFetchHeartRate, let date = latestHeartRateSampleDate,
-           (35...220).contains(currentHeartRate), (0...Self.watchLiveExpirySeconds).contains(now.timeIntervalSince(date)) {
-            return TimedValue(value: currentHeartRate, measuredAt: date)
+        func valid(_ reading: TimedValue?) -> TimedValue? {
+            guard let reading, (35...220).contains(reading.value), reading.measuredAt <= now else { return nil }
+            return reading
         }
-        return nil
+        let lastWatch = valid(watch)
+        if let lastWatch, now.timeIntervalSince(lastWatch.measuredAt) <= ActiveSampleSelector.watchLiveExpiry {
+            return .watch(lastWatch)
+        }
+        let health = [valid(healthKitHeartRate), valid(acuteHealthKitHeartRate)]
+            .compactMap { $0 }.max { $0.measuredAt < $1.measuredAt }
+        if let health, health.measuredAt > (lastWatch?.measuredAt ?? .distantPast) { return .healthKit(health) }
+        return lastWatch.map(CockpitPulse.watch) ?? .waiting
     }
 
     /// ガイドのスナップショットに記録する心拍。
@@ -220,7 +225,7 @@ final class MindWaveViewModel: ObservableObject {
     /// Mock 時は既存の記録方法を維持する（isMockData=true で区別され、分析には使われない）。
     var snapshotHeartRate: Double? {
         if isMockMode {
-            return latestWatchHeartRate ?? (didFetchHeartRate ? currentHeartRate : nil)
+            return latestMockSample?.heartRate ?? latestWatchHeartRate ?? (didFetchHeartRate ? currentHeartRate : nil)
         }
         return lastAnalysisResult?.metadata.heartRate
     }
@@ -272,6 +277,7 @@ final class MindWaveViewModel: ObservableObject {
     private var latestHealthKitSample: MindWaveSample? = nil
     /// HealthKit 心拍の最新実測値と計測時刻（鮮度判定に使う）
     private var healthKitHeartRate: TimedValue? = nil
+    private var acuteHealthKitHeartRate: TimedValue?
     /// HealthKit HRV の最新実測値（discreteSample のみ）と計測時刻（鮮度判定に使う）
     private var healthKitHRV: TimedValue? = nil
     /// HealthKit の直近7日平均（取得できたときのみ。個人ベースラインの第一候補）
@@ -352,6 +358,7 @@ final class MindWaveViewModel: ObservableObject {
             experiment.ingest(value, measuredAt: date, source: hkSource, receivedAt: now)
             if acuteEngine.ingestHeartRate(value, measuredAt: date,
                 source: hkSource, receivedAt: now) {
+                acuteHealthKitHeartRate = TimedValue(value: value, measuredAt: date)
                 currentHeartRate = value
                 latestHeartRateSampleDate = date
                 didFetchHeartRate = true
@@ -647,12 +654,12 @@ final class MindWaveViewModel: ObservableObject {
     // MARK: - Mockモード操作
 
     /// Mock スコアを ingest を通して反映する。Mock ON 時のみ GraphicInput に反映される。
-    func sendMockSample() {
+    func sendMockSample(heartRate: Double? = nil) {
         guard isMockMode, !acuteEngine.hasActiveSession else { return }
         lastGraphicUpdateTrigger = "mock"
         MindWaveDebugLogger.log(.mock, "sample sent score=\(String(format: "%.1f", mockScore))")
         let sample = MindWaveSample(
-            heartRate: nil,
+            heartRate: heartRate,
             hrv: nil,
             contextScore: mockScore,
             source: .mock,
@@ -662,7 +669,7 @@ final class MindWaveViewModel: ObservableObject {
     }
 
     /// Mock モードを切り替える。ON → sendMockSample で即時反映、OFF → 他ソースを再評価。
-    func setMockMode(_ enabled: Bool) {
+    func setMockMode(_ enabled: Bool, demoHeartRate: Double? = nil) {
         guard !acuteEngine.hasActiveSession else { return }
         acuteResult = nil
         if !enabled {
@@ -672,10 +679,20 @@ final class MindWaveViewModel: ObservableObject {
         isMockMode = enabled
         MindWaveDebugLogger.log(.mock, enabled ? "mode ON" : "mode OFF")
         if enabled {
-            sendMockSample()
+            sendMockSample(heartRate: demoHeartRate)
         } else {
             // Mock OFFへ切替: Watch/HealthKit/unavailableを即時再評価
             reevaluateActiveSource(now: Date())
+        }
+    }
+
+    func applyCockpitDemo(bpm: Double, score: Double) {
+        guard !acuteEngine.hasActiveSession, (40...170).contains(bpm), (0...100).contains(score) else { return }
+        mockScore = score
+        if isMockMode {
+            sendMockSample(heartRate: bpm)
+        } else {
+            setMockMode(true, demoHeartRate: bpm)
         }
     }
 

@@ -12,27 +12,11 @@ struct HomeView: View {
     @State private var showStatusDetail     = false
     @State private var showAcuteStart       = false
     @State private var openAcuteCheckInAfterDismiss = false
-    #if DEBUG
     @State private var showDemoControls = false
-    @AppStorage("sim_demo_override_enabled") private var simDemoOverrideEnabled = false
-    @AppStorage("sim_demo_score")           private var simDemoScore:           Double = 12.0
-    #endif
+    @AppStorage("sim_demo_score") private var demoScore = 12.0
+    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
 
-    // MARK: - Computed display properties
-
-    // 実測スコアはViewModelの急性スコアをそのまま渡す。
-    // 旧HR・SDNN式や心拍による表示下限で上書きしない。
-    private var displayInput: GraphicInput {
-        let base = viewModel.graphicInput
-        #if DEBUG
-        if viewModel.isMockMode, simDemoOverrideEnabled {
-            let demoScore = min(100, max(0, simDemoScore))
-            return GraphicInput(score: demoScore, confidence: base.confidence,
-                                state: MindState.from(score: demoScore))
-        }
-        #endif
-        return base
-    }
+    private var displayInput: GraphicInput { viewModel.graphicInput }
 
     // 表示上のスコア帯。心理状態の診断や検知には使わない。
     private var isHyperTensionState: Bool {
@@ -74,7 +58,6 @@ struct HomeView: View {
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 if GraphicStyle.current == .haruka {
                     HarukaSpaceGraphicView(input: displayInput, showsCenterMonitor: false)
-                        .modifier(CockpitPulseFeed())
                         .environment(\.graphicDataStatus, graphicDataStatus)
                         .ignoresSafeArea()
                 } else {
@@ -187,6 +170,7 @@ struct HomeView: View {
                 }
             }
         }
+        .modifier(CockpitPulseFeed())
         .mokorinSheet(isPresented: $showAcuteStart, onDismiss: {
             if openAcuteCheckInAfterDismiss {
                 openAcuteCheckInAfterDismiss = false
@@ -200,12 +184,11 @@ struct HomeView: View {
             }
             .environmentObject(viewModel)
         }
-        #if DEBUG
         .mokorinSheet(isPresented: $showDemoControls) {
             NavigationStack {
                 GraphicDemoControlsView()
                     .environmentObject(viewModel)
-                    .navigationTitle("DEMO CONTROLS")
+                    .navigationTitle("コックピットのデモ")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
@@ -215,7 +198,6 @@ struct HomeView: View {
             }
             .preferredColorScheme(.dark)
         }
-        #endif
         .mokorinSheet(isPresented: $showStatusDetail) {
             statusDetailSheet
                 .presentationDetents([.medium, .large])
@@ -305,34 +287,60 @@ struct HomeView: View {
 
     private func cockpitConsole(dashH: CGFloat) -> some View {
         VStack(spacing: 0) {
-            Button {
-                if viewModel.isAcuteSessionRunning {
-                    viewModel.finishAcuteSession()
-                } else {
-                    showAcuteStart = true
+            HStack(spacing: 9) {
+                CockpitHeartRateDial()
+                    .frame(maxWidth: .infinity)
+                Button {
+                    if viewModel.isAcuteSessionRunning {
+                        viewModel.finishAcuteSession()
+                    } else {
+                        showAcuteStart = true
+                    }
+                } label: {
+                    VStack(spacing: 7) {
+                        Image(systemName: viewModel.isAcuteSessionRunning ? "stop.fill" : "waveform.path.ecg")
+                            .font(.system(size: 16, weight: .medium))
+                        Text(viewModel.isAcuteSessionRunning ? "計測停止" : "計測開始")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 60, height: 60)
+                    .background(Circle().fill(RadialGradient(
+                        colors: [accentColor.opacity(0.36), Color(red: 0.035, green: 0.07, blue: 0.13), .black],
+                        center: .topLeading, startRadius: 0, endRadius: 94)))
+                    .overlay(Circle().strokeBorder(accentColor.opacity(0.9), lineWidth: 2))
+                    .padding(5)
+                    .overlay(Circle().strokeBorder(accentColor.opacity(0.68),
+                                                    style: StrokeStyle(lineWidth: 3, dash: [1.4, 5])))
+                    .padding(3)
+                    .background(Circle().strokeBorder(.white.opacity(0.25)))
+                    .shadow(color: accentColor.opacity(0.18), radius: 6)
                 }
-            } label: {
-                VStack(spacing: 7) {
-                    Image(systemName: viewModel.isAcuteSessionRunning ? "stop.fill" : "waveform.path.ecg")
-                        .font(.system(size: 16, weight: .medium))
-                    Text(viewModel.isAcuteSessionRunning ? "計測停止" : "計測開始")
-                        .font(.caption.weight(.semibold))
+                .accessibilityIdentifier("home_measure_start_button")
+                .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
+                Button {
+                    if viewModel.isMockMode { viewModel.setMockMode(false) }
+                    else { viewModel.applyCockpitDemo(bpm: demoBPM, score: demoScore) }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: viewModel.isMockMode ? "stop.fill" : "play.fill")
+                        Text(viewModel.isMockMode ? "デモ終了" : "デモ")
+                            .font(.caption.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.orange.opacity(0.55)))
                 }
-                .foregroundStyle(.white)
-                .frame(width: 60, height: 60)
-                .background(Circle().fill(RadialGradient(
-                    colors: [accentColor.opacity(0.36), Color(red: 0.035, green: 0.07, blue: 0.13), .black],
-                    center: .topLeading, startRadius: 0, endRadius: 94)))
-                .overlay(Circle().strokeBorder(accentColor.opacity(0.9), lineWidth: 2))
-                .padding(5)
-                .overlay(Circle().strokeBorder(accentColor.opacity(0.68),
-                                                style: StrokeStyle(lineWidth: 3, dash: [1.4, 5])))
-                .padding(3)
-                .background(Circle().strokeBorder(.white.opacity(0.25)))
-                .shadow(color: accentColor.opacity(0.18), radius: 6)
+                .foregroundStyle(.orange)
+                .disabled(viewModel.isAcuteSessionRunning)
+                .opacity(viewModel.isAcuteSessionRunning ? 0.4 : 1)
+                .accessibilityIdentifier("cockpit_demo")
             }
-            .accessibilityIdentifier("home_measure_start_button")
-            .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
+            .padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: 12).fill(LinearGradient(
+                colors: [Color(white: 0.18), Color(red: 0.035, green: 0.058, blue: 0.085), .black],
+                startPoint: .top, endPoint: .bottom)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.23)))
 
             FlightDeckLever(accent: accentColor,
                             onImprove: { selectedTab = 1 },
@@ -446,8 +454,17 @@ struct HomeView: View {
 
     // MARK: - Helpers
 
+    private var cockpitSource: MindDataSource {
+        if viewModel.isMockMode { return .mock }
+        switch viewModel.cockpitPulse(now: Date()) {
+        case .watch: return .watchLive
+        case .healthKit: return .healthKit
+        default: return .unavailable
+        }
+    }
+
     private var statusDot: Color {
-        switch viewModel.activeDataSource {
+        switch cockpitSource {
         case .watchLive:   return .cyan
         case .healthKit:   return Color(red: 0.16, green: 0.82, blue: 0.55)
         case .mock:        return .orange
@@ -456,8 +473,8 @@ struct HomeView: View {
     }
 
     private var statusShort: String {
-        switch viewModel.activeDataSource {
-        case .watchLive:   return viewModel.isLiveMonitoring ? "LIVE" : "WATCH"
+        switch cockpitSource {
+        case .watchLive:   return "WATCH"
         case .healthKit:   return "HK"
         case .mock:        return "DEMO"
         case .unavailable: return "STANDBY"
@@ -465,18 +482,18 @@ struct HomeView: View {
     }
 
     private var dataSourceText: String {
-        switch viewModel.activeDataSource {
-        case .watchLive:   return "Watch Live"
+        switch cockpitSource {
+        case .watchLive:   return "Apple Watch"
         case .healthKit:   return "HealthKit"
         case .mock:        return "デモ"
-        case .unavailable: return "未接続"
+        case .unavailable: return "心拍未受信"
         }
     }
 
     private var statusTitle: String {
-        switch viewModel.activeDataSource {
-        case .watchLive:   return viewModel.isLiveMonitoring ? "リアルタイム計測中" : "計測できます"
-        case .healthKit:   return "HealthKit 読み込み中"
+        switch cockpitSource {
+        case .watchLive:   return "Watchから心拍を受信しました"
+        case .healthKit:   return "ヘルスケアの心拍"
         case .mock:        return "デモモード"
         case .unavailable: return "データを待っています"
         }
@@ -486,14 +503,12 @@ struct HomeView: View {
         if let result = viewModel.acuteResult, !viewModel.isMockMode {
             return acuteStatusText(result.status)
         }
-        switch viewModel.activeDataSource {
+        switch cockpitSource {
         case .watchLive:
-            return (viewModel.didFetchHeartRate || viewModel.didFetchHRV)
-                ? "心拍データを受信しています。急性スコアは開始前の回答を確認してから計測します。"
-                : "Apple Watch を装着したままお待ちください。"
+            return "計器に心拍と測定時刻を表示します。新しい値が届くと時刻も更新されます。"
         case .healthKit:   return "HealthKit に記録された最新データを表示しています。"
-        case .mock:        return "Apple Watch を接続すると実データへ切り替わります。"
-        case .unavailable: return "計測を開始するとデータが届きます。"
+        case .mock:        return "ホームの「デモ終了」で実測表示に戻ります。"
+        case .unavailable: return "Apple Watchで「計測開始」を押すと、受信した心拍がホームに表示されます。"
         }
     }
 }
@@ -1010,228 +1025,87 @@ struct CockpitLeverNav: View {
     }
 }
 
-// MARK: - Debug Demo Controls
-
-#if DEBUG
-struct GraphicDemoControlsView: View {
-    @EnvironmentObject var viewModel: MindWaveViewModel
-
-    @AppStorage("sim_demo_override_enabled") private var overrideEnabled = false
-    @AppStorage("sim_demo_bpm")             private var demoBPM:         Double = 72.0
-    @AppStorage("sim_demo_score")           private var demoScore:       Double = 12.0
-
-    private var displayScore: Double {
-        viewModel.isMockMode && overrideEnabled ? min(100, max(0, demoScore)) : viewModel.graphicInput.score
-    }
-
-    private var overrideIsActive: Bool { viewModel.isMockMode && overrideEnabled }
-
-    private var derivedStateName: String {
-        let s = displayScore / 100.0
-        if s < 0.25 { return "CALM" }
-        if s < 0.55 { return "FOCUS" }
-        if s < 0.78 { return "ALERT" }
-        return "OVLD"
-    }
-
-    private var derivedStateColor: Color {
-        let s = displayScore / 100.0
-        if s < 0.25 { return Color(hue: 0.62, saturation: 0.80, brightness: 0.88) }
-        if s < 0.55 { return Color(hue: 0.48, saturation: 0.85, brightness: 0.90) }
-        if s < 0.78 { return Color(hue: 0.08, saturation: 0.92, brightness: 0.98) }
-        return Color(hue: 0.01, saturation: 0.96, brightness: 1.0)
-    }
+private struct CockpitHeartRateDial: View {
+    @Environment(\.cockpitPulse) private var pulse
 
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-
-                // ── ヘッダー
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("デモ数値の変更")
-                        .font(.system(size: 11, weight: .bold, design: .monospaced))
-                        .foregroundStyle(Color.cyan.opacity(0.88))
-                        .tracking(1.5)
-                    Text("デモ用の心拍数とスコアをホームと改善画面に表示します。")
-                        .font(.system(size: 10, weight: .regular, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.35))
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let now = timeline.date
+            let value = pulse.reading?.value ?? pulse.bpm(at: now)
+            let digits = value.map { String(Int($0.rounded())) } ?? "—"
+            let source = pulse.sourceLabel(at: now)
+            let stamp = pulse.reading?.measuredAt.formatted(date: .omitted, time: .standard)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Image(systemName: "heart.fill").font(.system(size: 10))
+                    Text(digits).font(.system(size: 23, weight: .bold, design: .monospaced))
+                    Text("BPM").font(.system(size: 9, weight: .semibold))
                 }
-
-                Divider().background(Color.cyan.opacity(0.25))
-
-                Toggle("デモモード", isOn: Binding(
-                    get: { viewModel.isMockMode },
-                    set: { viewModel.setMockMode($0) }
-                ))
-                .disabled(viewModel.isAcuteSessionRunning)
-                .accessibilityIdentifier("graphic_demo_mode")
-
-                // ── Demo Override トグル
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("デモ数値を指定")
-                            .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(overrideEnabled ? Color.cyan : Color.white.opacity(0.55))
-                            .tracking(1)
-                        Text(!viewModel.isMockMode ? "デモモードで変更できます" : overrideEnabled ? "ON — demo values active" : "OFF — ViewModel values")
-                            .font(.system(size: 9, weight: .regular, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.35))
-                    }
-                    Spacer()
-                    Toggle("", isOn: $overrideEnabled).labelsHidden().tint(.cyan)
-                        .disabled(!viewModel.isMockMode)
-                        .accessibilityLabel("デモ数値を指定")
-                        .accessibilityIdentifier("graphic_demo_override")
-                }
-
-                Divider().background(Color.white.opacity(0.08))
-
-                // ── Heart Rate / BPM スライダー
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("HEART RATE")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                            .tracking(1)
-                        Spacer()
-                        Text(String(format: "%.0f BPM", demoBPM))
-                            .font(.system(size: 16, weight: .thin, design: .monospaced))
-                            .foregroundStyle(overrideIsActive ? Color.white : Color.white.opacity(0.30))
-                            .monospacedDigit()
-                    }
-                    Slider(value: $demoBPM, in: 40...170, step: 1)
-                        .tint(derivedStateColor)
-                        .disabled(!overrideIsActive)
-
-                    // BPM プリセット
-                    HStack(spacing: 6) {
-                        bpmButton("CALM",   72)
-                        bpmButton("FOCUS", 100)
-                        bpmButton("ALERT", 115)
-                        bpmButton("OVLD",  130)
-                        bpmButton("MAX",   150)
-                    }
-                }
-
-                Divider().background(Color.white.opacity(0.08))
-
-                // ── Visual Score スライダー
-                VStack(alignment: .leading, spacing: 10) {
-                    HStack {
-                        Text("VISUAL SCORE")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(Color.white.opacity(0.55))
-                            .tracking(1)
-                        Spacer()
-                        Text(String(format: "%.0f / 100", demoScore))
-                            .font(.system(size: 14, weight: .thin, design: .monospaced))
-                            .foregroundStyle(overrideIsActive ? Color.white : Color.white.opacity(0.30))
-                            .monospacedDigit()
-                    }
-                    Slider(value: $demoScore, in: 0...100, step: 1)
-                        .tint(derivedStateColor)
-                        .disabled(!overrideIsActive)
-                }
-
-                Divider().background(Color.white.opacity(0.08))
-
-                // ── State Preview
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("STATE PREVIEW")
-                        .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.55))
-                        .tracking(1)
-
-                    HStack(spacing: 16) {
-                        HStack(spacing: 6) {
-                            Circle()
-                                .fill(derivedStateColor)
-                                .frame(width: 10, height: 10)
-                                .shadow(color: derivedStateColor.opacity(0.80), radius: 8)
-                            Text(derivedStateName)
-                                .font(.system(size: 22, weight: .black, design: .monospaced))
-                                .foregroundStyle(derivedStateColor)
-                                .shadow(color: derivedStateColor.opacity(0.50), radius: 8)
-                        }
-                        Spacer()
-                        VStack(alignment: .trailing, spacing: 5) {
-                            infoRow("BPM",           overrideIsActive ? String(format: "%.0f", demoBPM) : "—")
-                            infoRow("raw score",     String(format: "%.0f", viewModel.graphicInput.score))
-                            infoRow("display score", String(format: "%.0f", displayScore))
-                            infoRow("source",        overrideIsActive ? "demo" : "ViewModel")
-                        }
-                    }
-                    .padding(14)
-                    .background(
-                        RoundedRectangle(cornerRadius: 10)
-                            .fill(Color.black.opacity(0.60))
-                            .overlay(RoundedRectangle(cornerRadius: 10)
-                                .strokeBorder(derivedStateColor.opacity(0.40), lineWidth: 1))
-                    )
-                }
-
-                Divider().background(Color.white.opacity(0.08))
-
-                // ── Reset ボタン
-                Button {
-                    overrideEnabled = false
-                    demoBPM   = 72.0
-                    demoScore = 12.0
-                } label: {
-                    HStack(spacing: 8) {
-                        Image(systemName: "arrow.counterclockwise")
-                        Text("RESET TO DEFAULT")
-                            .font(.system(size: 12, weight: .semibold, design: .monospaced))
-                            .tracking(1)
-                    }
-                    .foregroundStyle(Color.orange.opacity(0.80))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(RoundedRectangle(cornerRadius: 8)
-                        .strokeBorder(Color.orange.opacity(0.35), lineWidth: 1))
-                }
-                .buttonStyle(.plain)
-
-                Spacer(minLength: 32)
+                Text(source).font(.caption2.bold())
+                if let stamp { Text(stamp).font(.caption2.monospacedDigit()) }
             }
-            .padding(20)
-        }
-        .background(Color(red: 0.02, green: 0.04, blue: 0.12).ignoresSafeArea())
-    }
-
-    private func bpmButton(_ label: String, _ bpm: Double) -> some View {
-        let isActive = abs(demoBPM - bpm) < 0.5 && overrideEnabled
-        return Button { demoBPM = bpm } label: {
-            VStack(spacing: 2) {
-                Text(label)
-                    .font(.system(size: 8, weight: .bold, design: .monospaced))
-                    .tracking(0.4)
-                Text(String(format: "%.0f", bpm))
-                    .font(.system(size: 9, weight: .thin, design: .monospaced))
-            }
-            .foregroundStyle(isActive ? Color.black : Color.white.opacity(0.65))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 6)
-                .fill(isActive ? derivedStateColor : Color.white.opacity(0.08)))
-        }
-        .buttonStyle(.plain)
-        .disabled(!overrideEnabled)
-    }
-
-    private func infoRow(_ label: String, _ value: String) -> some View {
-        HStack(spacing: 8) {
-            Text(label)
-                .font(.system(size: 9, weight: .regular, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.40))
-            Text(value)
-                .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                .foregroundStyle(Color.white.opacity(0.85))
-                .monospacedDigit()
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .foregroundStyle(pulse.bpm(at: now) == nil ? Color(white: 0.78) : .mint)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.mint.opacity(0.42)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("心拍数")
+            .accessibilityValue([source, value == nil ? nil : digits + " BPM", stamp].compactMap { $0 }.joined(separator: "、"))
+            .accessibilityIdentifier("cockpit_heart_rate")
         }
     }
 }
-#endif
+
+struct GraphicDemoControlsView: View {
+    @EnvironmentObject var viewModel: MindWaveViewModel
+    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
+    @AppStorage("sim_demo_score") private var demoScore = 12.0
+
+    private func applyValues() {
+        viewModel.applyCockpitDemo(bpm: demoBPM, score: demoScore)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("デモモード", isOn: Binding(
+                    get: { viewModel.isMockMode },
+                    set: { enabled in
+                        if enabled { applyValues() } else { viewModel.setMockMode(false) }
+                    }
+                ))
+                .accessibilityIdentifier("graphic_demo_mode")
+            } footer: {
+                Text(viewModel.isAcuteSessionRunning ? "計測を停止するとデモを開始できます。" : "ホームの「デモ」からも開始・終了できます。")
+            }
+            Section("デモの心拍") {
+                HStack {
+                    Image(systemName: "heart.fill").foregroundStyle(.mint)
+                    Text(String(format: "%.0f BPM", demoBPM)).monospacedDigit()
+                }
+                Slider(value: $demoBPM, in: 40...170, step: 1)
+                    .accessibilityLabel("デモの心拍数")
+                HStack {
+                    ForEach([72, 100, 130], id: \.self) { value in
+                        Button("\(value) BPM") { demoBPM = Double(value) }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+            Section("宇宙グラフィックの強さ") {
+                Slider(value: $demoScore, in: 0...100, step: 1)
+                    .accessibilityLabel("宇宙グラフィックの強さ")
+            }
+            Button("初期値に戻す") { demoBPM = 72; demoScore = 12 }
+        }
+        .disabled(viewModel.isAcuteSessionRunning)
+        .onChange(of: demoBPM) { if viewModel.isMockMode { applyValues() } }
+        .onChange(of: demoScore) { if viewModel.isMockMode { applyValues() } }
+    }
+}
 
 // MARK: - Preview
 
