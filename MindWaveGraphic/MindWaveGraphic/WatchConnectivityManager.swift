@@ -60,6 +60,20 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
         }
     }
 
+    enum InstallationState: String {
+        case checking = "確認中"
+        case unpaired = "未ペアリング"
+        case missing = "未インストール"
+        case installed = "導入済み"
+    }
+    @Published private(set) var installationState: InstallationState = .checking
+
+    private func refreshInstallation(_ session: WCSession) {
+        guard session.activationState == .activated else { installationState = .checking; return }
+        if !session.isPaired { installationState = .unpaired }
+        else { installationState = session.isWatchAppInstalled ? .installed : .missing }
+    }
+
     // MARK: - コールバック
 
     /// Watch心拍受信時に呼ばれる。MindWaveViewModel.subscribeToWatchHeartRate() で登録される。
@@ -115,8 +129,13 @@ extension WatchConnectivityManager: WCSessionDelegate {
             MindWaveDebugLogger.log(.watch, "activation completed state=\(label) paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable)")
         }
         Task { @MainActor [self] in
+            refreshInstallation(session)
             watchConnectionStatusLabel = label
         }
+    }
+
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in self.refreshInstallation(session) }
     }
 
     // ── リアルタイム到達可能性の変化 ──────────────────────────────────
@@ -130,6 +149,7 @@ extension WatchConnectivityManager: WCSessionDelegate {
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {
         MindWaveDebugLogger.log(.watch, "session became inactive")
         Task { @MainActor [self] in
+            installationState = .checking
             watchConnectionStatusLabel = "非アクティブ"
         }
     }

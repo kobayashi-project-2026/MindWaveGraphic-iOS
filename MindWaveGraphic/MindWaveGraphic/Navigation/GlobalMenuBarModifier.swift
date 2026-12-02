@@ -95,24 +95,24 @@ struct MokorinHandle: ViewModifier {
     @State private var nextScreen: AppScreen?
 
     func body(content: Content) -> some View {
-        content
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Image(systemName: "chevron.compact.up")
-                    .font(.system(size: 19, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 72, height: 22)
-                    .contentShape(Rectangle())
-                    .gesture(DragGesture(minimumDistance: 6).onEnded { drag in
-                        let lift = -drag.translation.height
-                        if lift >= 16 && lift > abs(drag.translation.width) { showingChat = true }
-                    })
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel("もこりんと対話")
-                    .accessibilityHint("上にスライドして開きます")
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { showingChat = true }
-                    .accessibilityIdentifier("mokorin_pull_handle")
-            }
+        VStack(spacing: 0) {
+            content.frame(maxWidth: .infinity, maxHeight: .infinity)
+            Image(systemName: "chevron.compact.up")
+                .font(.system(size: 19, weight: .semibold))
+                .foregroundStyle(Color(white: 0.65))
+                .frame(width: 72, height: 22)
+                .contentShape(Rectangle())
+                .gesture(DragGesture(minimumDistance: 6).onEnded { drag in
+                    let lift = -drag.translation.height
+                    if lift >= 16 && lift > abs(drag.translation.width) { showingChat = true }
+                })
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("もこりんと対話")
+                .accessibilityHint("上にスライドして開きます")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction { showingChat = true }
+                .accessibilityIdentifier("mokorin_pull_handle")
+        }
             .sheet(isPresented: $showingChat, onDismiss: {
                 if let nextScreen {
                     self.nextScreen = nil

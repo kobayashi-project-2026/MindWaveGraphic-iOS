@@ -12,7 +12,7 @@ struct SettingsView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var viewModel: MindWaveViewModel
 
-    @AppStorage("showsParameterOverlay") private var showsParameterOverlay = true
+    @ObservedObject private var watchLink = WatchConnectivityManager.shared
     @AppStorage("hapticFeedbackEnabled") private var hapticFeedbackEnabled = true
     @AppStorage("autoStartMeasurement")  private var autoStartMeasurement  = false
     @AppStorage("showDetailedMetrics")   private var showDetailedMetrics   = true
@@ -106,10 +106,15 @@ struct SettingsView: View {
                                 deviceRow(
                                     icon: "applewatch",
                                     title: "Apple Watch",
-                                    subtitle: "WatchConnectivity経由",
-                                    status: viewModel.watchConnectionStatusLabel,
-                                    isConnected: viewModel.watchConnectionStatusLabel.contains("接続済") || viewModel.watchConnectionStatusLabel.contains("LIVE")
+                                    subtitle: "ペアリングとWatchアプリの導入状態",
+                                    status: watchLink.installationState.rawValue,
+                                    isConnected: watchLink.installationState == .installed
                                 )
+                                if watchLink.installationState == .missing {
+                                    Text("iPhoneの「Watch」→「マイウォッチ」→「利用可能なアプリ」で、MindWaveGraphicWatchの「インストール」を押してください。")
+                                        .font(.footnote).foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
                                 Divider().background(MindWaveCyberTheme.borderColor)
                                 deviceRow(
                                     icon: "heart.text.square",
@@ -124,12 +129,6 @@ struct SettingsView: View {
                         // ── 表示設定 ───────────────────────────────────
                         MindWaveCyberPanel(title: "DISPLAY") {
                             VStack(spacing: 12) {
-                                cyberToggleRow(
-                                    title: "数値表示",
-                                    subtitle: "Starfield上にスコア・状態を表示する",
-                                    binding: $showsParameterOverlay
-                                )
-                                Divider().background(MindWaveCyberTheme.borderColor)
                                 unavailableRow(
                                     title: "モーションを減らす",
                                     subtitle: "システム設定に従います（次フェーズで接続）"
