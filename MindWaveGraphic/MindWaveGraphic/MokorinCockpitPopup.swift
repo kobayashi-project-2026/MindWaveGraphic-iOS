@@ -31,11 +31,18 @@ struct MokorinCockpitPopupView: View {
         }
     }
 
+    private func openConversation() {
+        if notice == .greeting { notice = nil }
+        onOpenChat()
+    }
+
     var body: some View {
         ZStack(alignment: .bottomTrailing) {
             if let notice {
                 HStack(alignment: .center, spacing: 8) {
-                    Button(action: notice == .greeting ? onOpenChat : onTapNavigateToGuide) {
+                    Button {
+                        if notice == .greeting { openConversation() } else { onTapNavigateToGuide() }
+                    } label: {
                         HStack(spacing: 8) {
                             Text(notice.text).multilineTextAlignment(.leading)
                             Image(systemName: "chevron.right").font(.caption.bold())
@@ -49,7 +56,7 @@ struct MokorinCockpitPopupView: View {
                     .accessibilityHint(notice == .greeting ? "もこりんのAI相談を開きます" : "改善画面を開きます")
                     .accessibilityIdentifier("home_mokorin_notice")
                     Button {
-                        onOpenChat()
+                        openConversation()
                     } label: {
                         MokorinAvatarView(size: 88, pose: MokorinPose(emotion: notice == .tension ? .calm : .happy))
                     }
@@ -75,7 +82,7 @@ struct MokorinCockpitPopupView: View {
         }
         .task(id: notice) {
             guard let notice, notice != .tension else { return }
-            do { try await Task.sleep(for: .seconds(notice == .greeting ? 9 : 6)) } catch { return }
+            do { try await Task.sleep(for: .seconds(notice == .greeting ? 18 : 6)) } catch { return }
             if self.notice == notice { self.notice = nil }
         }
     }
