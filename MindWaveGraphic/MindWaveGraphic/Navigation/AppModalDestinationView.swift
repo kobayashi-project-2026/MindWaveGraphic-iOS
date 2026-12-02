@@ -33,12 +33,7 @@ struct AppModalDestinationView: View {
             SettingsView()
 
         case .aiChat:
-            AIChatView(chat: chatViewModel,
-                       onOpenImprovement: canNavigateFromChat ? openImprovementFromChat : nil,
-                       onOpenCheckin: canNavigateFromChat ? { chatNavigate(.dialogue) } : nil,
-                       onGoMeasure: canNavigateFromChat ? { chatNavigate(.tensionGraphic) } : nil) {
-                if let closeDrawer { closeDrawer() } else { navManager.dismissModal() }
-            }
+            chatContent
                 .onAppear { connectChatContext() }
                 #if DEBUG
                 .task { await runChatDebugHooks() }
@@ -90,6 +85,18 @@ struct AppModalDestinationView: View {
 }
 
 extension AppModalDestinationView {
+
+    private var chatContent: AIChatView {
+        var view = AIChatView(chat: chatViewModel) {
+            if let closeDrawer { closeDrawer() } else { navManager.dismissModal() }
+        }
+        if canNavigateFromChat {
+            view.onOpenImprovement = openImprovementFromChat
+            view.onOpenCheckin = { chatNavigate(.dialogue) }
+            view.onGoMeasure = { chatNavigate(.tensionGraphic) }
+        }
+        return view
+    }
 
     /// AI相談に「選んだ場面」と「計測の要約（送信可否は ChatBiometricPolicy が判定）」を接続する
     private func connectChatContext() {
