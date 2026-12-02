@@ -33,7 +33,7 @@ struct MainTabView: View {
             set: { newValue in
                 if newValue == 2 {
                     // 右レバー（tab 2）は「対話（状況確認）」モーダルを開く
-                    navManager.navigate(to: .dialogue)
+                    navManager.navigate(to: .aiChat)
                 } else {
                     navManager.selectTab(index: newValue)
                 }
@@ -104,6 +104,7 @@ struct MainTabView: View {
             }
         }
         .withGlobalMenuBar()
+        .statusBarHidden(selectedTab == 0 && navManager.activeModal == nil)
         .preferredColorScheme(.dark)
         .onAppear {
             viewModel.measurementContext = flowState.measurementContext
@@ -158,7 +159,13 @@ struct MainTabView: View {
         }
         // 共通メニューから開くモーダル。表示状態は navManager.activeModal のみで管理する
         .sheet(item: $navManager.activeModal) { modal in
-            AppModalDestinationView(modal: modal)
+            Group {
+                if modal == .aiChat {
+                    AppModalDestinationView(modal: modal)
+                } else {
+                    AppModalDestinationView(modal: modal).modifier(MokorinHandle())
+                }
+            }
                 .environmentObject(viewModel)
                 .environmentObject(historyStore)
                 .environmentObject(flowState)
@@ -286,7 +293,7 @@ struct MainTabView: View {
 
                 // Home / 整える / 履歴 のレバー（HomeView と同一コンポーネント）
                 CockpitLeverNav(selectedTab: selectedTabBinding, accentColor: ac,
-                                highlightImprove: flowState.pendingImprovement != nil) { navManager.navigate(to: .dialogue) }
+                                highlightImprove: flowState.pendingImprovement != nil) { navManager.navigate(to: .aiChat) }
                     .padding(.horizontal, 12)
                     .frame(height: 44)
             }

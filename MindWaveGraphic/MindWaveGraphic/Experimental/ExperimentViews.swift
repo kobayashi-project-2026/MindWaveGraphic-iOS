@@ -249,7 +249,7 @@ struct ExperimentHomeOverlay: View {
             if env["MW_EXP_DEMO_CORRECTION"] == "1" { showCorrection = true }
         }
         #endif
-        .sheet(isPresented: $showCorrection) {
+        .mokorinSheet(isPresented: $showCorrection) {
             CorrectionSheet(experiment: experiment, isMeasuring: isMeasuring,
                             displayedScore: displayedScore, displayedModelVersion: displayedModelVersion)
         }

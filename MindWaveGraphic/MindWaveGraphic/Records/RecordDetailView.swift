@@ -193,7 +193,7 @@ struct RecordDetailView: View {
             }
             #endif
         }
-        .sheet(isPresented: $showMokorinCompanion) {
+        .mokorinSheet(isPresented: $showMokorinCompanion) {
             MokorinCompanionView(title: "もこりんと振り返る", model: makeMokorinCompanion()) { showMokorinCompanion = false }
         }
     }

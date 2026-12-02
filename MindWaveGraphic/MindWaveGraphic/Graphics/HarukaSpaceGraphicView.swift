@@ -123,6 +123,75 @@ extension HarukaSpaceGraphicView {
     }
 }
 
+enum CockpitPulse: Equatable {
+    case waiting, live(TimedValue), demo(Double)
+
+    func bpm(at now: Date) -> Double? {
+        switch self {
+        case .waiting: return nil
+        case .demo(let value): return value
+        case .live(let reading):
+            let age = now.timeIntervalSince(reading.measuredAt)
+            return (0...ActiveSampleSelector.watchLiveExpiry).contains(age) ? reading.value : nil
+        }
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var cockpitPulse: CockpitPulse = .waiting
+}
+
+struct CockpitPulseFeed: ViewModifier {
+    @EnvironmentObject private var model: MindWaveViewModel
+    #if DEBUG
+    @AppStorage("sim_demo_override_enabled") private var overrideEnabled = false
+    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
+    #endif
+
+    private var signal: CockpitPulse {
+        #if DEBUG
+        if model.isMockMode && overrideEnabled { return .demo(demoBPM) }
+        #endif
+        return model.cockpitHeartRate(now: Date()).map(CockpitPulse.live) ?? .waiting
+    }
+
+    func body(content: Content) -> some View {
+        content.environment(\.cockpitPulse, signal)
+    }
+}
+
+/// The instrument renders the cadence of a recent BPM sample, not an ECG.
+struct CockpitPulseInstrument: View {
+    let tint: Color
+    @Environment(\.cockpitPulse) private var signal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { clock in
+            let bpm = signal.bpm(at: clock.date)
+            TimelineView(.animation(minimumInterval: 1 / 24, paused: bpm == nil || reduceMotion)) { tick in
+                Canvas { ctx, size in
+                    let phase = (tick.date.timeIntervalSinceReferenceDate * (bpm ?? 0) / 60)
+                        .truncatingRemainder(dividingBy: 1)
+                    let energy = reduceMotion ? 0.7 : exp(-5 * phase)
+                    for i in 0..<11 {
+                        let peak = 1 - abs(Double(i - 5)) / 6
+                        let level = bpm == nil ? 0.09 : 0.12 + peak * (0.25 + 0.6 * energy)
+                        let height = max(1.5, size.height * level)
+                        let step = size.width / 11
+                        let rect = CGRect(x: step * (Double(i) + 0.2), y: (size.height - height) / 2,
+                                          width: step * 0.60, height: height)
+                        ctx.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(tint.opacity(bpm == nil ? 0.35 : 0.9)))
+                    }
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("心拍ランプ")
+            .accessibilityValue(bpm.map { "毎分\(Int($0.rounded()))拍" } ?? "受信待ち")
+        }
+    }
+}
+
 private struct HarukaCockpitView: View {
     let score: Double
 
@@ -133,6 +202,14 @@ private struct HarukaCockpitView: View {
     private let dark = Color(red: 0.015, green: 0.025, blue: 0.07)
     private let gray = Color(red: 0.035, green: 0.065, blue: 0.13)
     private let screenGreen = Color(red: 0.015, green: 0.08, blue: 0.16)
+    private var hull: LinearGradient {
+        LinearGradient(stops: [
+            .init(color: Color(red: 0.17, green: 0.24, blue: 0.32), location: 0),
+            .init(color: gray, location: 0.24), .init(color: dark, location: 0.75),
+            .init(color: Color(red: 0.12, green: 0.18, blue: 0.24), location: 1)
+        ], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     var body: some View {
         GeometryReader { geometry in
             let w = geometry.size.width
@@ -147,44 +224,32 @@ private struct HarukaCockpitView: View {
                     p.addLine(to: CGPoint(x: w * 0.34, y: h * 0.095))
                     p.closeSubpath()
                 }
-                .fill(dark)
+                .fill(LinearGradient(colors: [gray, dark, .black], startPoint: .top, endPoint: .bottom))
 
-                // 上部の計器
-                HStack(spacing: 18) {
-                    ForEach(0..<3) { _ in
-                        Circle()
-                            .stroke(Color.gray, lineWidth: 4)
-                            .frame(width: 32, height: 32)
+                // Recessed overhead louvers leave the central canopy open.
+                HStack(spacing: 5) {
+                    ForEach(0..<7) { index in
+                        Capsule().fill(frameColor.opacity(index == 3 ? 0.8 : 0.32))
+                            .frame(width: index == 3 ? 16 : 6, height: 2)
                     }
                 }
-                .position(x: w * 0.5, y: h * 0.043)
-
-                HStack(spacing: 7) {
-                    ForEach(0..<5) { i in
-                        RoundedRectangle(cornerRadius: 4)
-                            .fill(
-                                i == 0 ? .red :
-                                i == 1 ? .green :
-                                Color.black.opacity(0.6)
-                            )
-                            .frame(width: 15, height: 10)
-                    }
-                }
-                .position(x: w * 0.5, y: h * 0.083)
+                .padding(7)
+                .background(.black.opacity(0.7), in: Capsule())
+                .position(x: w * 0.5, y: h * 0.039)
                 // MARK: - 左側の細い支柱
                 Path { p in
                     p.move(to: CGPoint(x: w * 0.16, y: h * 0.01))
                     p.addLine(to: CGPoint(x: w * 0.185, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.73))
-                    p.addLine(to: CGPoint(x: w * 0.265, y: h * 0.73))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.777))
+                    p.addLine(to: CGPoint(x: w * 0.265, y: h * 0.777))
                     p.closeSubpath()
                 }
-                .fill(gray)
+                .fill(hull)
 
                 // 青い光のライン
                 Path { p in
                     p.move(to: CGPoint(x: w * 0.18, y: h * 0.02))
-                    p.addLine(to: CGPoint(x: w * 0.277, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w * 0.277, y: h * 0.769))
                 }
                 .stroke(
                     frameColor.opacity(0.8),
@@ -195,16 +260,16 @@ private struct HarukaCockpitView: View {
                 Path { p in
                     p.move(to: CGPoint(x: w * 0.84, y: h * 0.01))
                     p.addLine(to: CGPoint(x: w * 0.815, y: h * 0.01))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.73))
-                    p.addLine(to: CGPoint(x: w * 0.735, y: h * 0.73))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.777))
+                    p.addLine(to: CGPoint(x: w * 0.735, y: h * 0.777))
                     p.closeSubpath()
                 }
-                .fill(gray)
+                .fill(hull)
 
                 // 青い光のライン
                 Path { p in
                     p.move(to: CGPoint(x: w * 0.82, y: h * 0.02))
-                    p.addLine(to: CGPoint(x: w * 0.723, y: h * 0.72))
+                    p.addLine(to: CGPoint(x: w * 0.723, y: h * 0.769))
                 }
                 .stroke(
                     frameColor.opacity(0.8),
@@ -215,30 +280,30 @@ private struct HarukaCockpitView: View {
                 // MARK: - 左右の下側の斜めフレーム
                 Path { p in
                     // 左側
-                    p.move(to: CGPoint(x: 0, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.26, y: h * 0.76))
-                    p.addLine(to: CGPoint(x: 0, y: h * 0.65))
+                    p.move(to: CGPoint(x: 0, y: h * 0.599))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.769))
+                    p.addLine(to: CGPoint(x: w * 0.26, y: h * 0.802))
+                    p.addLine(to: CGPoint(x: 0, y: h * 0.693))
                     p.closeSubpath()
 
                     // 右側
-                    p.move(to: CGPoint(x: w, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.76))
-                    p.addLine(to: CGPoint(x: w, y: h * 0.65))
+                    p.move(to: CGPoint(x: w, y: h * 0.599))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.769))
+                    p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.802))
+                    p.addLine(to: CGPoint(x: w, y: h * 0.693))
                     p.closeSubpath()
                 }
-                .fill(gray)
+                .fill(hull)
 
                 // MARK: - 斜めフレームの青い発光ライン
                 Path { p in
                     // 左側のライン
-                    p.move(to: CGPoint(x: 0, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.72))
+                    p.move(to: CGPoint(x: 0, y: h * 0.599))
+                    p.addLine(to: CGPoint(x: w * 0.29, y: h * 0.769))
 
                     // 右側のライン
-                    p.move(to: CGPoint(x: w, y: h * 0.57))
-                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.72))
+                    p.move(to: CGPoint(x: w, y: h * 0.599))
+                    p.addLine(to: CGPoint(x: w * 0.71, y: h * 0.769))
                 }
                 .stroke(
                     frameColor.opacity(0.8),
@@ -248,22 +313,27 @@ private struct HarukaCockpitView: View {
 
                 // MARK: - 下部のメインダッシュボード
                 Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.72))
-                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.70))
-                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.70))
-                    p.addLine(to: CGPoint(x: w, y: h * 0.72))
+                    p.move(to: CGPoint(x: 0, y: h * 0.769))
+                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.752))
+                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.752))
+                    p.addLine(to: CGPoint(x: w, y: h * 0.769))
                     p.addLine(to: CGPoint(x: w, y: h))
                     p.addLine(to: CGPoint(x: 0, y: h))
                     p.closeSubpath()
                 }
-                .fill(dark)
+                .fill(LinearGradient(colors: [gray, dark, .black], startPoint: .top, endPoint: .bottom))
 
                 // 側面の埋め込み計器。中央はホームの通信・計測スイッチ用に空ける。
                 ForEach([false, true], id: \.self) { right in
                     VStack(spacing: 6) {
-                        Image(systemName: right ? "scope" : "waveform.path")
-                            .font(.system(size: min(24, h * 0.036), weight: .light))
-                            .foregroundStyle(frameColor)
+                        if right {
+                            Image(systemName: "scope")
+                                .font(.system(size: min(24, h * 0.036), weight: .light))
+                                .foregroundStyle(frameColor)
+                        } else {
+                            CockpitPulseInstrument(tint: frameColor)
+                                .frame(width: w * 0.14, height: min(24, h * 0.036))
+                        }
                         HStack(spacing: 4) {
                             ForEach(0..<5) { index in
                                 Capsule()
@@ -276,20 +346,20 @@ private struct HarukaCockpitView: View {
                     .background(RoundedRectangle(cornerRadius: 6).fill(screenGreen))
                     .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(frameColor.opacity(0.38)))
                     .padding(4)
-                    .background(RoundedRectangle(cornerRadius: 8).fill(gray))
+                    .background(RoundedRectangle(cornerRadius: 8).fill(hull))
                     .rotationEffect(.degrees(right ? 16 : -16))
-                    .position(x: w * (right ? 0.86 : 0.14), y: h * 0.745)
+                    .position(x: w * (right ? 0.86 : 0.14), y: h * 0.789)
                 }
 
                 // MARK: - 中央のメインモニター土台
                 Path { p in
-                    p.move(to: CGPoint(x: w * 0.36, y: h * 0.66))
-                    p.addLine(to: CGPoint(x: w * 0.64, y: h * 0.66))
-                    p.addLine(to: CGPoint(x: w * 0.70, y: h * 0.87))
-                    p.addLine(to: CGPoint(x: w * 0.30, y: h * 0.87))
+                    p.move(to: CGPoint(x: w * 0.36, y: h * 0.705))
+                    p.addLine(to: CGPoint(x: w * 0.64, y: h * 0.705))
+                    p.addLine(to: CGPoint(x: w * 0.70, y: h * 0.893))
+                    p.addLine(to: CGPoint(x: w * 0.30, y: h * 0.893))
                     p.closeSubpath()
                 }
-                .fill(gray)
+                .fill(hull)
 
                 if showsCenterMonitor {
                     // 中央の画面
@@ -324,27 +394,27 @@ private struct HarukaCockpitView: View {
                             .padding(14)
                         }
                         .frame(width: w * 0.30, height: h * 0.105)
-                        .position(x: w * 0.5, y: h * 0.765)
+                        .position(x: w * 0.5, y: h * 0.806)
 
                     // MARK: - 中央モニター下の操作レバー
                     Capsule()
                         .fill(Color.black.opacity(0.8))
                         .frame(width: 35, height: h * 0.11)
-                        .position(x: w * 0.5, y: h * 0.91)
+                        .position(x: w * 0.5, y: h * 0.926)
 
                     Circle()
                         .fill(.red)
                         .frame(width: 20, height: 20)
-                        .position(x: w * 0.5, y: h * 0.865)
+                        .position(x: w * 0.5, y: h * 0.888)
 
                 }
 
                 // MARK: - 床のオレンジライン
                 Path { p in
-                    p.move(to: CGPoint(x: 0, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.82))
-                    p.move(to: CGPoint(x: w, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.82))
+                    p.move(to: CGPoint(x: 0, y: h * 0.926))
+                    p.addLine(to: CGPoint(x: w * 0.25, y: h * 0.851))
+                    p.move(to: CGPoint(x: w, y: h * 0.926))
+                    p.addLine(to: CGPoint(x: w * 0.75, y: h * 0.851))
                 }
                 .stroke(
                     Color.orange.opacity(0.7),
@@ -354,8 +424,8 @@ private struct HarukaCockpitView: View {
                 // MARK: - 下部の床
                 Path { p in
                     p.move(to: CGPoint(x: w * 0.30, y: h))
-                    p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.91))
-                    p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.91))
+                    p.addLine(to: CGPoint(x: w * 0.38, y: h * 0.926))
+                    p.addLine(to: CGPoint(x: w * 0.62, y: h * 0.926))
                     p.addLine(to: CGPoint(x: w * 0.70, y: h))
                     p.closeSubpath()
                 }

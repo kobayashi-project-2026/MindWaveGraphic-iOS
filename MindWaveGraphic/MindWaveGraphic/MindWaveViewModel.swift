@@ -199,6 +199,22 @@ final class MindWaveViewModel: ObservableObject {
         lastAnalysisResult.map { AnalysisResultDTO(result: $0, context: measurementContext) }
     }
 
+    /// Latest paired BPM and measurement time for the cockpit (independent of tension scoring).
+    func cockpitHeartRate(now: Date) -> TimedValue? {
+        guard !isMockMode else { return nil }
+        if let selected = selectActiveSample(now: now),
+           let bpm = selected.sample.heartRate, let date = selected.heartRateMeasuredAt,
+           (35...220).contains(bpm), (0...Self.watchLiveExpirySeconds).contains(now.timeIntervalSince(date)) {
+            return TimedValue(value: bpm, measuredAt: date)
+        }
+        // During a session HealthKit can deliver discrete beats through the acute engine first.
+        if isAcuteSessionRunning, didFetchHeartRate, let date = latestHeartRateSampleDate,
+           (35...220).contains(currentHeartRate), (0...Self.watchLiveExpirySeconds).contains(now.timeIntervalSince(date)) {
+            return TimedValue(value: currentHeartRate, measuredAt: date)
+        }
+        return nil
+    }
+
     /// ガイドのスナップショットに記録する心拍。
     /// 実測時はスコアに使った鮮度内の値だけを記録し、古い値・未計測を「現在値」として保存しない。
     /// Mock 時は既存の記録方法を維持する（isMockData=true で区別され、分析には使われない）。

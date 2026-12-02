@@ -6,6 +6,14 @@ import SwiftUI
 struct AppModalDestinationView: View {
 
     let modal: AppModal
+    var closeDrawer: (() -> Void)? = nil
+    var drawerRoute: ((AppScreen) -> Void)? = nil
+
+    private func chatNavigate(_ screen: AppScreen) {
+        if closeDrawer != nil { drawerRoute?(screen) } else { navManager.navigate(to: screen) }
+    }
+
+    private var canNavigateFromChat: Bool { closeDrawer == nil || drawerRoute != nil }
 
     @EnvironmentObject private var flowState: AppFlowState
     @EnvironmentObject private var navManager: AppNavigationManager
@@ -26,9 +34,11 @@ struct AppModalDestinationView: View {
 
         case .aiChat:
             AIChatView(chat: chatViewModel,
-                       onOpenImprovement: openImprovementFromChat,
-                       onOpenCheckin: { navManager.navigate(to: .dialogue) },
-                       onGoMeasure: { navManager.dismissModal(); navManager.select(.home) }) { navManager.dismissModal() }
+                       onOpenImprovement: canNavigateFromChat ? openImprovementFromChat : nil,
+                       onOpenCheckin: canNavigateFromChat ? { chatNavigate(.dialogue) } : nil,
+                       onGoMeasure: canNavigateFromChat ? { chatNavigate(.tensionGraphic) } : nil) {
+                if let closeDrawer { closeDrawer() } else { navManager.dismissModal() }
+            }
                 .onAppear { connectChatContext() }
                 #if DEBUG
                 .task { await runChatDebugHooks() }
@@ -108,7 +118,7 @@ extension AppModalDestinationView {
         if let memory = chatViewModel.memoryForImprovement(base: recent, context: flowState.measurementContext) {
             flowState.mokorinMemory = memory
         }
-        navManager.navigate(to: .improvement)
+        chatNavigate(.improvement)
     }
 
     #if DEBUG

@@ -63,7 +63,7 @@ struct HomeView: View {
     var body: some View {
         GeometryReader { geo in
             let availH   = geo.size.height
-            let dashH = min(152, max(104, availH * 0.18))
+            let dashH = min(128, max(100, availH * 0.16))
             let graphicH = max(0, availH - dashH)
 
             ZStack(alignment: .top) {
@@ -74,6 +74,7 @@ struct HomeView: View {
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 if GraphicStyle.current == .haruka {
                     HarukaSpaceGraphicView(input: displayInput, showsCenterMonitor: false)
+                        .modifier(CockpitPulseFeed())
                         .environment(\.graphicDataStatus, graphicDataStatus)
                         .ignoresSafeArea()
                 } else {
@@ -136,7 +137,7 @@ struct HomeView: View {
                     .accessibilityIdentifier("tension_banner")
                     if let p = flowState.pendingImprovement {
                         Button { selectedTab = 1 } label: {
-                            Text("改善途中（\(p.exercise.title)・残り\(p.remainingSeconds / 60):\(String(format: "%02d", p.remainingSeconds % 60))）  再開 ›")
+                            Text("改善を再開（\(p.exercise.title)） ›")
                                 .font(.system(size: 12, weight: .medium))
                                 .foregroundStyle(.black)
                                 .padding(.horizontal, 14).padding(.vertical, 6)
@@ -164,7 +165,7 @@ struct HomeView: View {
                             }
                         }
                     )
-                    .padding(.bottom, dashH + 58)
+                    .padding(.bottom, dashH + 8)
                 }
                 .zIndex(40)
 
@@ -182,25 +183,11 @@ struct HomeView: View {
                 // 8. コックピット下部
                 VStack(spacing: 0) {
                     Spacer()
-                    Button {
-                        navManager.navigate(to: .aiChat)
-                    } label: {
-                        Label("AIもこりん", systemImage: "antenna.radiowaves.left.and.right")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(accentColor)
-                            .padding(.horizontal, 13)
-                            .frame(minHeight: 42)
-                            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
-                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(accentColor.opacity(0.65)))
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityHint("もこりんのAI相談を開きます")
-                    .accessibilityIdentifier("home_mokorin_chat")
                     cockpitConsole(dashH: dashH)
                 }
             }
         }
-        .sheet(isPresented: $showAcuteStart, onDismiss: {
+        .mokorinSheet(isPresented: $showAcuteStart, onDismiss: {
             if openAcuteCheckInAfterDismiss {
                 openAcuteCheckInAfterDismiss = false
                 navManager.navigate(to: .dialogue)
@@ -214,7 +201,7 @@ struct HomeView: View {
             .environmentObject(viewModel)
         }
         #if DEBUG
-        .sheet(isPresented: $showDemoControls) {
+        .mokorinSheet(isPresented: $showDemoControls) {
             NavigationStack {
                 GraphicDemoControlsView()
                     .environmentObject(viewModel)
@@ -229,7 +216,7 @@ struct HomeView: View {
             .preferredColorScheme(.dark)
         }
         #endif
-        .sheet(isPresented: $showStatusDetail) {
+        .mokorinSheet(isPresented: $showStatusDetail) {
             statusDetailSheet
                 .presentationDetents([.medium, .large])
         }
@@ -317,9 +304,7 @@ struct HomeView: View {
     }
 
     private func cockpitConsole(dashH: CGFloat) -> some View {
-        HStack(spacing: 12) {
-            consoleAction("改善", icon: "wind", identifier: "nav_calm") { selectedTab = 1 }
-
+        VStack(spacing: 0) {
             Button {
                 if viewModel.isAcuteSessionRunning {
                     viewModel.finishAcuteSession()
@@ -329,12 +314,12 @@ struct HomeView: View {
             } label: {
                 VStack(spacing: 7) {
                     Image(systemName: viewModel.isAcuteSessionRunning ? "stop.fill" : "waveform.path.ecg")
-                        .font(.system(size: 23, weight: .medium))
+                        .font(.system(size: 16, weight: .medium))
                     Text(viewModel.isAcuteSessionRunning ? "計測停止" : "計測開始")
-                        .font(.subheadline.weight(.semibold))
+                        .font(.caption.weight(.semibold))
                 }
                 .foregroundStyle(.white)
-                .frame(width: 88, height: 88)
+                .frame(width: 60, height: 60)
                 .background(Circle().fill(RadialGradient(
                     colors: [accentColor.opacity(0.36), Color(red: 0.035, green: 0.07, blue: 0.13), .black],
                     center: .topLeading, startRadius: 0, endRadius: 94)))
@@ -349,43 +334,15 @@ struct HomeView: View {
             .accessibilityIdentifier("home_measure_start_button")
             .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
 
-            consoleAction("対話", icon: "bubble.left.and.bubble.right", identifier: "nav_dialogue") {
-                navManager.navigate(to: .dialogue)
-            }
+            FlightDeckLever(accent: accentColor,
+                            onImprove: { selectedTab = 1 },
+                            onDialogue: { navManager.navigate(to: .aiChat) })
+                .frame(maxWidth: 330)
         }
         .buttonStyle(.plain)
-        .padding(.horizontal, 20)
-        .frame(maxWidth: 520)
-        .frame(height: dashH)
-        .simultaneousGesture(DragGesture(minimumDistance: 40).onEnded { value in
-            let horizontal = value.translation.width
-            guard abs(horizontal) > abs(value.translation.height) else { return }
-            if horizontal < 0 { selectedTab = 1 } else { navManager.navigate(to: .dialogue) }
-        })
-    }
-
-    private func consoleAction(_ title: String, icon: String, identifier: String,
-                               action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 7) {
-                Image(systemName: icon)
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(accentColor)
-                Text(title)
-                    .font(.subheadline.weight(.medium))
-                    .foregroundStyle(.white)
-            }
-            .frame(maxWidth: .infinity, minHeight: 62)
-            .background(RoundedRectangle(cornerRadius: 9).fill(LinearGradient(
-                colors: [Color(red: 0.12, green: 0.18, blue: 0.25), Color(red: 0.026, green: 0.055, blue: 0.095), .black],
-                startPoint: .topLeading, endPoint: .bottomTrailing)))
-            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accentColor.opacity(0.45)))
-            .overlay(alignment: .bottom) {
-                Capsule().fill(accentColor.opacity(0.65)).frame(width: 22, height: 2).padding(.bottom, 4)
-            }
-            .contentShape(Rectangle())
-        }
-        .accessibilityIdentifier(identifier)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .frame(height: dashH, alignment: .bottom)
     }
 
     // MARK: - Status detail sheet
@@ -811,6 +768,69 @@ private struct CockpitFrameCanvas: View {
             }
         }
         .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
+    }
+}
+
+/// Spring-centred mechanical lever. The rail alone handles horizontal movement.
+private struct FlightDeckLever: View {
+    let accent: Color
+    let onImprove: () -> Void
+    let onDialogue: () -> Void
+    @GestureState private var translation: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            let travel = max(1, geo.size.width * 0.30)
+            let position = max(-travel, min(travel, translation))
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(LinearGradient(colors: [Color(white: 0.2), Color(white: 0.045), .black],
+                                         startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.35)))
+                Capsule().fill(.black).frame(height: 8).padding(.horizontal, 24)
+                HStack {
+                    Label("改善", systemImage: "chevron.left")
+                    Spacer()
+                    HStack(spacing: 4) { Text("対話"); Image(systemName: "chevron.right") }
+                }
+                .font(.caption.bold()).foregroundStyle(accent)
+                .padding(.horizontal, 13)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(LinearGradient(colors: [.gray, Color(white: 0.19), .black],
+                                         startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(accent))
+                    .overlay(Image(systemName: "line.3.vertical").foregroundStyle(.white))
+                    .frame(width: 54, height: 28)
+                    .shadow(color: .black, radius: 3, y: 2)
+                    .offset(x: position)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 5)
+                .updating($translation) { value, state, _ in
+                    if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    guard abs(dx) >= travel * 0.46, abs(dx) > abs(value.translation.height) else { return }
+                    if dx < 0 { onImprove() } else { onDialogue() }
+                })
+            .animation(reduceMotion ? nil : .spring(duration: 0.22), value: translation == 0)
+        }
+        .frame(height: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("操縦レバー")
+        .accessibilityHint("左で改善、右でもこりんと対話")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onDialogue()
+            case .decrement: onImprove()
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: "改善", onImprove)
+        .accessibilityAction(named: "対話", onDialogue)
+        .accessibilityIdentifier("flight_deck_lever")
     }
 }
 

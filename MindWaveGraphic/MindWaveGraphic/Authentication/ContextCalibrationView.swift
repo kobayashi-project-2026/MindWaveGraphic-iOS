@@ -170,7 +170,7 @@ struct ContextCalibrationView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showAIConsentSheet) {
+        .mokorinSheet(isPresented: $showAIConsentSheet) {
             CheckInAIConsentSheet { agreed in
                 aiService.setConsented(agreed)
                 aiConsented = aiService.isConsented

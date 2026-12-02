@@ -19,6 +19,15 @@ struct AppRootView: View {
     /// アプリ全体で1つだけ生成するフロー状態
     @StateObject private var flowState = AppFlowState()
 
+    @EnvironmentObject private var navigation: AppNavigationManager
+
+    private var mainAvailable: Bool {
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["SKIP_ONBOARDING"] == "1" { return true }
+        #endif
+        return flowState.authStatus == .mainApp
+    }
+
     #if DEBUG
     /// INITIAL_AUTH の置き換えを1回だけ行うためのフラグ（DEBUG のみ）
     @State private var debugDidRedirect = false
@@ -42,6 +51,9 @@ struct AppRootView: View {
             authFlow
             #endif
         }
+        .modifier(MokorinHandle())
+        .environment(\.mokorinRoute, mainAvailable ? { navigation.navigate(to: $0) } : nil)
+        .environmentObject(flowState)
         .preferredColorScheme(.dark)
         .animation(.easeInOut(duration: 0.3), value: flowState.authStatus)
         #if DEBUG

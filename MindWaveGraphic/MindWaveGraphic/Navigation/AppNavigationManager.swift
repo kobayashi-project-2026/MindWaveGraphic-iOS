@@ -15,14 +15,14 @@ import Combine
 /// - aiChat         : AI相談（AIChatView）をモーダル表示（2026-10-28 追加。「整える」から入る）
 enum AppScreen: String, CaseIterable, Identifiable {
     case title = "タイトル"
-    case dialogue = "対話（状況確認）"
+    case dialogue = "状況確認"
     case tensionGraphic = "緊張グラフィック"
     case improvement = "改善（ワーク）"
     case confirmation = "確認"
     case feedback = "フィードバック"
     case pastLogs = "過去ログ確認"
     case settings = "設定"
-    case aiChat = "AI相談"
+    case aiChat = "もこりんと対話"
 
     var id: String { rawValue }
 

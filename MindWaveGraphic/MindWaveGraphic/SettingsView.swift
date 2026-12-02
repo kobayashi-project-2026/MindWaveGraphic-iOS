@@ -245,7 +245,7 @@ struct SettingsView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .sheet(isPresented: $showAccountSheet) {
+        .mokorinSheet(isPresented: $showAccountSheet) {
             AccountView()
         }
     }

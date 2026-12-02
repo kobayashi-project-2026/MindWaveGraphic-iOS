@@ -31,10 +31,10 @@ struct GlobalMenuButton: View {
     var body: some View {
         Menu {
             Section("主要画面") {
-                menuButton(.dialogue, label: "対話（状況確認）")
+                menuButton(.dialogue, label: "計測前の状況確認")
                 menuButton(.tensionGraphic, label: "緊張グラフィック")
                 menuButton(.improvement, label: "改善（ワーク）")
-                menuButton(.aiChat, label: "AI相談")
+                menuButton(.aiChat, label: "もこりんと対話")
             }
 
             Section("直近のセッション") {
@@ -81,5 +81,91 @@ extension View {
     /// 全画面の右上に共通メニューバーを付与するモディファイア
     func withGlobalMenuBar() -> some View {
         self.modifier(GlobalMenuBarModifier())
+    }
+}
+
+// A presentation owns its handle so chat can close back to the same form or exercise.
+extension EnvironmentValues {
+    @Entry var mokorinRoute: ((AppScreen) -> Void)? = nil
+}
+
+struct MokorinHandle: ViewModifier {
+    @Environment(\.mokorinRoute) private var route
+    @State private var showingChat = false
+    @State private var nextScreen: AppScreen?
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                Image(systemName: "chevron.compact.up")
+                    .font(.system(size: 19, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 72, height: 22)
+                    .contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 6).onEnded { drag in
+                        let lift = -drag.translation.height
+                        if lift >= 16 && lift > abs(drag.translation.width) { showingChat = true }
+                    })
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("もこりんと対話")
+                    .accessibilityHint("上にスライドして開きます")
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { showingChat = true }
+                    .accessibilityIdentifier("mokorin_pull_handle")
+            }
+            .sheet(isPresented: $showingChat, onDismiss: {
+                if let nextScreen {
+                    self.nextScreen = nil
+                    route?(nextScreen)
+                }
+            }) {
+                AppModalDestinationView(modal: .aiChat,
+                    closeDrawer: { showingChat = false },
+                    drawerRoute: route == nil ? nil : { destination in
+                        nextScreen = destination
+                        showingChat = false
+                    })
+            }
+    }
+}
+
+private struct MokorinPresentedLayer: ViewModifier {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.mokorinRoute) private var parentRoute
+    @State private var nextScreen: AppScreen?
+
+    func body(content: Content) -> some View {
+        content.modifier(MokorinHandle())
+            .environment(\.mokorinRoute, parentRoute == nil ? nil : { destination in
+                nextScreen = destination
+                dismiss()
+            })
+            .onDisappear {
+                if let nextScreen {
+                    self.nextScreen = nil
+                    parentRoute?(nextScreen)
+                }
+            }
+    }
+}
+
+extension View {
+    func mokorinSheet<Presented: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                       @ViewBuilder content: @escaping () -> Presented) -> some View {
+        sheet(isPresented: isPresented, onDismiss: onDismiss) {
+            content().modifier(MokorinPresentedLayer())
+        }
+    }
+
+    func mokorinCover<Presented: View>(isPresented: Binding<Bool>, onDismiss: (() -> Void)? = nil,
+                                        @ViewBuilder content: @escaping () -> Presented) -> some View {
+        fullScreenCover(isPresented: isPresented, onDismiss: onDismiss) {
+            content().modifier(MokorinPresentedLayer())
+        }
+    }
+
+    func mokorinCover<Item: Identifiable, Presented: View>(item: Binding<Item?>,
+                                        @ViewBuilder content: @escaping (Item) -> Presented) -> some View {
+        fullScreenCover(item: item) { item in content(item).modifier(MokorinPresentedLayer()) }
     }
 }

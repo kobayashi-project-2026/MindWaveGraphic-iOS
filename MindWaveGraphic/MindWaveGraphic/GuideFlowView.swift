@@ -231,6 +231,7 @@ struct GuideFlowView: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
     @EnvironmentObject var historyStore: GuideHistoryStore
     @EnvironmentObject var flowState: AppFlowState
+    @EnvironmentObject private var navigation: AppNavigationManager
     @Binding var selectedTab: Int
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -306,7 +307,7 @@ struct GuideFlowView: View {
     @State private var hrvUpdatedDuringSession = false
     @State private var showFeedbackView = false
     @State private var showMokorinCompanion = false
-    @State private var showMokorinTalk = false
+    @State private var consultAfterDurationPicker = false
     @State private var subjectiveAfter: Int? = nil
     @State private var reflectionAnswer: ReflectionAnswer? = nil
     /// 改善方法の結果の記録（すべての方法: 開始・完了・再測定・感想。端末内のみ。2026-11-25）
@@ -457,7 +458,7 @@ struct GuideFlowView: View {
         }
         .onReceive(flowTimer) { _ in tickTimer() }
       
-                .fullScreenCover(item: $activeRelaxation) { exercise in
+                .mokorinCover(item: $activeRelaxation) { exercise in
         IntegratedRelaxationView(
             exercise: exercise,
             scene: selectedScene,
@@ -465,7 +466,7 @@ struct GuideFlowView: View {
         )
         .environmentObject(viewModel)
     }
-    .fullScreenCover(item: $activeInteractiveTool) { tool in
+    .mokorinCover(item: $activeInteractiveTool) { tool in
                     InteractiveToolContainerView(
                         tool: tool,
                         onBack: {
@@ -527,14 +528,14 @@ struct GuideFlowView: View {
                     }
                 }
 #endif
-                .sheet(isPresented: $showMokorinCompanion) {
+                .mokorinSheet(isPresented: $showMokorinCompanion) {
                     if let model = makeMokorinCompanion() {
                         MokorinCompanionView(title: "もこりんと結果を見る", model: model) {
                             showMokorinCompanion = false
                         }
                     }
                 }
-                .sheet(isPresented: $showFeedbackView) {
+                .mokorinSheet(isPresented: $showFeedbackView) {
                     if let before = beforeSnapshot,
                        let scene = selectedScene,
                        let exercise = selectedExercise {
@@ -875,7 +876,7 @@ struct GuideFlowView: View {
                     .buttonStyle(.plain)
                     .disabled(!canStartSelection)
                     
-                    Button { showMokorinTalk = true } label: {
+                    Button { navigation.navigate(to: .aiChat) } label: {
                         Text("AI相談")
                             .font(.system(size: 13, weight: .semibold))
                             .foregroundStyle(Color.cyan.opacity(0.9))
@@ -1256,9 +1257,6 @@ struct GuideFlowView: View {
                     DispatchQueue.main.asyncAfter(deadline: .now() + (pauseTest ? 26 : 10)) { if step == .session { finishSession(early: true) } }
                 }
 #endif
-            }
-            .sheet(isPresented: $showMokorinTalk) {
-                ContextCalibrationView(flowState: flowState) { showMokorinTalk = false }
             }
             .onChange(of: flowState.preferredImprovementMethod) { _, _ in applyPreferredMethod() }
         }
@@ -1644,7 +1642,7 @@ struct GuideFlowView: View {
                         .accessibilityAddTraits(.isButton)
                         .accessibilityLabel("グラフィックを拡大する")
                         .accessibilityIdentifier("guide_mini_window")
-                        .fullScreenCover(
+                        .mokorinCover(
                             isPresented: $showExpandedCockpit,
                             onDismiss: {
                                 if cockpitHomeRequested {
@@ -1745,9 +1743,6 @@ struct GuideFlowView: View {
                 }
                 
                 Spacer(minLength: isCompactHeight ? 10 : 24)
-            }
-            .sheet(isPresented: $showMokorinTalk) {
-                ContextCalibrationView(flowState: flowState) { showMokorinTalk = false }
             }
             .onAppear {
                 if adoptedResume == nil, resume == nil, flowState.pendingImprovement != nil {
@@ -1919,7 +1914,12 @@ struct GuideFlowView: View {
                     .accessibilityIdentifier("duration_custom")
                 }
             }
-            .sheet(isPresented: $showDurationPicker) {
+            .mokorinSheet(isPresented: $showDurationPicker, onDismiss: {
+                if consultAfterDurationPicker {
+                    consultAfterDurationPicker = false
+                    navigation.navigate(to: .aiChat)
+                }
+            }) {
                 NavigationStack {
                     VStack(spacing: 20) {
                         Text("何分で行いますか？")
@@ -1933,8 +1933,8 @@ struct GuideFlowView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         Button("→ 時間を相談する") {
+                            consultAfterDurationPicker = true
                             showDurationPicker = false
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { showMokorinTalk = true }
                         }
                         .accessibilityIdentifier("duration_consult")
                     }
@@ -2715,7 +2715,7 @@ private struct InteractiveToolContainerView: View {
                     .onTapGesture { showExpandedCockpit = true }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityLabel("グラフィックを拡大する")
-                    .fullScreenCover(isPresented: $showExpandedCockpit) {
+                    .mokorinCover(isPresented: $showExpandedCockpit) {
                         MWIntegratedCockpitOverlay(
                             onClose: { showExpandedCockpit = false },
                             onHome: nil
@@ -2802,14 +2802,6 @@ struct GuideMiniStateWindow: View {
         return min(max(viewModel.graphicInput.score / 100.0, 0), 1)
     }
 
-    /// 実測の心拍だけ（ない・デモのときは「—」）
-    private var hrText: String {
-        guard !viewModel.isMockMode else { return "—" }
-        if let w = viewModel.latestWatchHeartRate { return String(format: "%.0f", w) }
-        if viewModel.didFetchHeartRate, viewModel.currentHeartRate > 0 { return String(format: "%.0f", viewModel.currentHeartRate) }
-        return "—"
-    }
-
     private var badge: String {
         if viewModel.isMockMode { return "DEMO" }
         if viewModel.acuteResult?.status == .staleHR { return "HOLD" }
@@ -2838,7 +2830,6 @@ struct GuideMiniStateWindow: View {
         }
         let starSpeed = hasScore ? (score * 40 + 14) : 10.0
         let capturedColor = stateColor
-        let hr = hrText
 
         return VStack(spacing: 0) {
             ZStack(alignment: .topLeading) {
@@ -2898,20 +2889,9 @@ struct GuideMiniStateWindow: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                HStack(alignment: .lastTextBaseline, spacing: 3) {
-                    Text("PULSE")
-                        .font(.system(size: 6.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.30)).tracking(0.5)
-                    Spacer()
-                    Text(hr)
-                        .font(.system(size: 14, weight: .thin, design: .rounded))
-                        .monospacedDigit()
-                        .foregroundStyle(Color.white.opacity(hr == "—" ? 0.28 : 0.90))
-                        .contentTransition(.numericText())
-                    Text("bpm")
-                        .font(.system(size: 6, weight: .medium, design: .monospaced))
-                        .foregroundStyle(Color.white.opacity(0.28))
-                }
+                CockpitPulseInstrument(tint: stateColor)
+                    .modifier(CockpitPulseFeed())
+                    .frame(height: 16)
             }
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
@@ -2928,7 +2908,7 @@ struct GuideMiniStateWindow: View {
         .shadow(color: stateColor.opacity(0.32), radius: 14)
         .animation(.easeInOut(duration: 1.2), value: hasScore)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(hasScore ? "状態 \(stateName)。心拍 \(hr)\(viewModel.isMockMode ? "。デモ値" : "")" : "計測前")
+        .accessibilityLabel(hasScore ? "状態 \(stateName)\(viewModel.isMockMode ? "。デモ値" : "")" : "計測前")
     }
 }
 
@@ -3640,14 +3620,12 @@ private struct MWIntegratedCockpitOverlay: View {
         ZStack {
             Color.black.ignoresSafeArea()
 
-            if viewModel.isMockMode || viewModel.acuteResult != nil {
-                HarukaSpaceGraphicView(input: displayInput)
-                    .ignoresSafeArea()
-                    .allowsHitTesting(false)
-            } else {
-                Text("未計測")
-                    .foregroundStyle(.white)
-            }
+            HarukaSpaceGraphicView(input: displayInput)
+                .modifier(CockpitPulseFeed())
+                .environment(\.graphicDataStatus, viewModel.isMockMode ? .demo :
+                                (viewModel.acuteResult == nil ? .unmeasured : .prototype))
+                .ignoresSafeArea()
+                .allowsHitTesting(false)
 
             VStack {
                 HStack {
@@ -3669,6 +3647,7 @@ private struct MWIntegratedCockpitOverlay: View {
             }
             .padding(24)
         }
+        .statusBarHidden(true)
         .preferredColorScheme(.dark)
     }
 }

@@ -253,6 +253,19 @@ enum PipelineTests {
     }
 
     static func viewModel() {
+        T.test("操縦席は計測開始前の新しい心拍を選び、古い値とデモを混ぜない") {
+            let vm = makeVM("cockpit")
+            let now = Date()
+            T.expect(vm.cockpitHeartRate(now: now) == nil, "未受信")
+            vm.ingest(MindWaveSample(heartRate: 72, hrv: nil, contextScore: nil, source: .healthKit, timestamp: now))
+            T.expectEqual(vm.cockpitHeartRate(now: now)?.value, 72)
+            vm.applyWatchHeartRate(96, sampleDate: now)
+            T.expectEqual(vm.cockpitHeartRate(now: now)?.value, 96)
+            T.expect(vm.cockpitHeartRate(now: now.addingTimeInterval(16)) == nil, "通信が途絶えたら待機")
+            T.expect(vm.cockpitHeartRate(now: now.addingTimeInterval(-1)) == nil, "未来の測定値を使わない")
+            vm.setMockMode(true)
+            T.expect(vm.cockpitHeartRate(now: now) == nil, "デモ中に実測の振幅を出さない")
+        }
         T.test("起動直後は実測待機。Mockや未回答の緊張推定を自動表示しない") {
             let vm = makeVM("launch")
             T.expectEqual(vm.activeDataSource, .unavailable)
