@@ -11,16 +11,19 @@ import SwiftUI
 struct MokorinCockpitPopupView: View {
     let isHyperTension: Bool
     let isMeasuring: Bool
+    let onOpenChat: () -> Void
     let onTapNavigateToGuide: () -> Void
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var notice: Notice?
+    @State private var hasGreeted = false
 
     private enum Notice {
-        case started, finished, tension
+        case greeting, started, finished, tension
 
         var text: String {
             switch self {
+            case .greeting: return "もこりんだよ。少しお話しする？"
             case .started: return "計測を始めたよ。いつも通りに過ごしてね。"
             case .finished: return "計測おつかれさま。少し一息つこう。"
             case .tension: return "今の感じはどうかな？　一緒に整えてみようか。"
@@ -32,7 +35,7 @@ struct MokorinCockpitPopupView: View {
         ZStack(alignment: .bottomTrailing) {
             if let notice {
                 HStack(alignment: .center, spacing: 8) {
-                    Button(action: onTapNavigateToGuide) {
+                    Button(action: notice == .greeting ? onOpenChat : onTapNavigateToGuide) {
                         HStack(spacing: 8) {
                             Text(notice.text).multilineTextAlignment(.leading)
                             Image(systemName: "chevron.right").font(.caption.bold())
@@ -43,14 +46,14 @@ struct MokorinCockpitPopupView: View {
                         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
                         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.cyan.opacity(0.30)))
                     }
-                    .accessibilityHint("改善画面を開きます")
+                    .accessibilityHint(notice == .greeting ? "もこりんのAI相談を開きます" : "改善画面を開きます")
                     .accessibilityIdentifier("home_mokorin_notice")
                     Button {
-                        if notice == .tension { onTapNavigateToGuide() } else { self.notice = nil }
+                        onOpenChat()
                     } label: {
                         MokorinAvatarView(size: 88, pose: MokorinPose(emotion: notice == .tension ? .calm : .happy))
                     }
-                    .accessibilityLabel(notice == .tension ? "もこりんと整える" : "もこりんの案内を閉じる")
+                    .accessibilityLabel("AIもこりんと話す")
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16)
@@ -60,7 +63,9 @@ struct MokorinCockpitPopupView: View {
         .frame(maxWidth: .infinity, alignment: .trailing)
         .animation(reduceMotion ? nil : .easeOut(duration: 0.32), value: notice)
         .onAppear {
-            if isHyperTension { notice = .tension }
+            guard !hasGreeted else { return }
+            hasGreeted = true
+            notice = isHyperTension ? .tension : (isMeasuring ? .started : .greeting)
         }
         .onChange(of: isMeasuring) { _, measuring in
             if !isHyperTension { notice = measuring ? .started : .finished }
@@ -70,7 +75,7 @@ struct MokorinCockpitPopupView: View {
         }
         .task(id: notice) {
             guard let notice, notice != .tension else { return }
-            do { try await Task.sleep(for: .seconds(5.5)) } catch { return }
+            do { try await Task.sleep(for: .seconds(notice == .greeting ? 9 : 6)) } catch { return }
             if self.notice == notice { self.notice = nil }
         }
     }

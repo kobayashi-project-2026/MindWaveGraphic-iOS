@@ -73,7 +73,7 @@ struct HomeView: View {
                 // 2. 宇宙グラフィック（HarukaSasaki-bit さん PR #15）。
                 //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
                 if GraphicStyle.current == .haruka {
-                    HarukaSpaceGraphicView(input: displayInput)
+                    HarukaSpaceGraphicView(input: displayInput, showsCenterMonitor: false)
                         .environment(\.graphicDataStatus, graphicDataStatus)
                         .ignoresSafeArea()
                 } else {
@@ -151,19 +151,20 @@ struct HomeView: View {
                 .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isHyperTensionState)
                 .zIndex(50)
 
-                // 7. コックピット計器パネルの右端から横スライドでひょこっと登場するもこりん（計測データがあるときだけ）
+                // 7. コックピット計器パネルの右端から横スライドでひょこっと登場するもこりん
                 VStack(spacing: 0) {
                     Spacer()
                     MokorinCockpitPopupView(
                         isHyperTension: isHyperTensionState,
                         isMeasuring: viewModel.isAcuteSessionRunning,
+                        onOpenChat: { navManager.navigate(to: .aiChat) },
                         onTapNavigateToGuide: {
                             withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
                                 selectedTab = 1
                             }
                         }
                     )
-                    .padding(.bottom, dashH + 2)
+                    .padding(.bottom, dashH + 58)
                 }
                 .zIndex(40)
 
@@ -181,6 +182,20 @@ struct HomeView: View {
                 // 8. コックピット下部
                 VStack(spacing: 0) {
                     Spacer()
+                    Button {
+                        navManager.navigate(to: .aiChat)
+                    } label: {
+                        Label("AIもこりん", systemImage: "antenna.radiowaves.left.and.right")
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(accentColor)
+                            .padding(.horizontal, 13)
+                            .frame(minHeight: 42)
+                            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+                            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(accentColor.opacity(0.65)))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityHint("もこりんのAI相談を開きます")
+                    .accessibilityIdentifier("home_mokorin_chat")
                     cockpitConsole(dashH: dashH)
                 }
             }
@@ -320,10 +335,16 @@ struct HomeView: View {
                 }
                 .foregroundStyle(.white)
                 .frame(width: 88, height: 88)
-                .background(Circle().fill(Color(red: 0.045, green: 0.09, blue: 0.16)))
+                .background(Circle().fill(RadialGradient(
+                    colors: [accentColor.opacity(0.36), Color(red: 0.035, green: 0.07, blue: 0.13), .black],
+                    center: .topLeading, startRadius: 0, endRadius: 94)))
                 .overlay(Circle().strokeBorder(accentColor.opacity(0.9), lineWidth: 2))
                 .padding(5)
-                .overlay(Circle().strokeBorder(accentColor.opacity(0.25), lineWidth: 1))
+                .overlay(Circle().strokeBorder(accentColor.opacity(0.68),
+                                                style: StrokeStyle(lineWidth: 3, dash: [1.4, 5])))
+                .padding(3)
+                .background(Circle().strokeBorder(.white.opacity(0.25)))
+                .shadow(color: accentColor.opacity(0.18), radius: 6)
             }
             .accessibilityIdentifier("home_measure_start_button")
             .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
@@ -355,9 +376,14 @@ struct HomeView: View {
                     .foregroundStyle(.white)
             }
             .frame(maxWidth: .infinity, minHeight: 62)
-            .background(Capsule().fill(.white.opacity(0.055)))
-            .overlay(Capsule().strokeBorder(accentColor.opacity(0.25)))
-            .contentShape(Capsule())
+            .background(RoundedRectangle(cornerRadius: 9).fill(LinearGradient(
+                colors: [Color(red: 0.12, green: 0.18, blue: 0.25), Color(red: 0.026, green: 0.055, blue: 0.095), .black],
+                startPoint: .topLeading, endPoint: .bottomTrailing)))
+            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(accentColor.opacity(0.45)))
+            .overlay(alignment: .bottom) {
+                Capsule().fill(accentColor.opacity(0.65)).frame(width: 22, height: 2).padding(.bottom, 4)
+            }
+            .contentShape(Rectangle())
         }
         .accessibilityIdentifier(identifier)
     }
