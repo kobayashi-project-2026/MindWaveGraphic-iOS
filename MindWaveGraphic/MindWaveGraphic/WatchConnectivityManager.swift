@@ -30,7 +30,7 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
     @Published var latestWatchHeartRate: Double?      = nil
     /// 最新心拍サンプルのWatch側記録時刻
     @Published var latestWatchHeartRateDate: Date?    = nil
-    /// 受信したメッセージ総数（全チャネル合計）
+    /// 受理した新規心拍数（全チャネル合計、重複配送は除外）
     @Published var watchMessageCount: Int             = 0
     /// WCSession接続状態ラベル
     @Published var watchConnectionStatusLabel: String = "未接続"
@@ -40,6 +40,39 @@ final class WatchConnectivityManager: NSObject, ObservableObject {
     @Published var lastPayloadDebug: String           = "---"
     /// 最後に受信したチャネル名
     @Published var lastReceiveChannel: String         = "---"
+
+    // MARK: - WCSession 診断プロパティ（DebugDiagnosticsView 用）
+
+    /// WCSession の isReachable（WatchConnectivity 非対応デバイスでは常に false）
+    var isWatchReachable: Bool { WCSession.isSupported() && WCSession.default.isReachable }
+    /// WCSession の isPaired（activation 前は false）
+    var isWatchPaired: Bool { WCSession.isSupported() && WCSession.default.isPaired }
+    /// WCSession の isWatchAppInstalled（activation 前は false）
+    var isWatchAppInstalled: Bool { WCSession.isSupported() && WCSession.default.isWatchAppInstalled }
+    /// WCSession の activationState をラベル文字列で返す
+    var wcActivationStateLabel: String {
+        guard WCSession.isSupported() else { return "非対応" }
+        switch WCSession.default.activationState {
+        case .activated:    return "activated"
+        case .inactive:     return "inactive"
+        case .notActivated: return "notActivated"
+        @unknown default:   return "unknown"
+        }
+    }
+
+    enum InstallationState: String {
+        case checking = "確認中"
+        case unpaired = "未ペアリング"
+        case missing = "未インストール"
+        case installed = "導入済み"
+    }
+    @Published private(set) var installationState: InstallationState = .checking
+
+    private func refreshInstallation(_ session: WCSession) {
+        guard session.activationState == .activated else { installationState = .checking; return }
+        if !session.isPaired { installationState = .unpaired }
+        else { installationState = session.isWatchAppInstalled ? .installed : .missing }
+    }
 
     // MARK: - コールバック
 
@@ -96,8 +129,13 @@ extension WatchConnectivityManager: WCSessionDelegate {
             MindWaveDebugLogger.log(.watch, "activation completed state=\(label) paired=\(session.isPaired) installed=\(session.isWatchAppInstalled) reachable=\(session.isReachable)")
         }
         Task { @MainActor [self] in
+            refreshInstallation(session)
             watchConnectionStatusLabel = label
         }
+    }
+
+    nonisolated func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in self.refreshInstallation(session) }
     }
 
     // ── リアルタイム到達可能性の変化 ──────────────────────────────────
@@ -111,6 +149,7 @@ extension WatchConnectivityManager: WCSessionDelegate {
     nonisolated func sessionDidBecomeInactive(_ session: WCSession) {
         MindWaveDebugLogger.log(.watch, "session became inactive")
         Task { @MainActor [self] in
+            installationState = .checking
             watchConnectionStatusLabel = "非アクティブ"
         }
     }
@@ -175,41 +214,55 @@ extension WatchConnectivityManager: WCSessionDelegate {
 
     /// Watch から届いたメッセージを3段階で検証し、心拍数をコールバック経由でViewModelへ渡す。
     /// 検証失敗の種別（typeキーなし・heartRateキーなし・timestamp変換失敗）をログで区別する。
-    /// 範囲外の値は既存の有効範囲を変更せずログ警告のみ出す。
+    /// 値・時刻を検証し、3チャネルの重複と順序逆転を除外する。
     private nonisolated func handleIncomingMessage(
         _ message: [String: Any],
         channel: String
     ) {
-        // type: "heartRate" を確認する
-        guard let type = message["type"] as? String, type == "heartRate" else {
+        // 既存decode内のInt変換へ巨大なschemaVersionを渡さない。正常なv0/v1契約は維持する。
+        if let version = message[WatchHeartRatePayload.Key.schemaVersion] as? Double,
+           !version.isFinite || version < Double(Int.min) || version >= Double(Int.max) {
+            MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=invalid schemaVersion")
+            return
+        }
+        // Contracts/WatchPayloadContract.swift の契約で検証する（旧Watchアプリの schema v0 も受け付ける）
+        let payload: WatchHeartRatePayload
+        switch WatchHeartRatePayload.decode(message) {
+        case .success(let decoded):
+            payload = decoded
+        case .failure(.typeMissingOrNotHeartRate):
             let keys = message.keys.sorted().joined(separator: ",")
             MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=type missing or not heartRate keys=\(keys)")
             return
-        }
-        // heartRate キーと型を確認する
-        guard let hr = message["heartRate"] as? Double else {
+        case .failure(.heartRateMissingOrWrongType):
             MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=heartRate key missing or wrong type")
             return
-        }
-        // timestamp キーと型を確認する
-        guard let timestamp = message["timestamp"] as? TimeInterval else {
+        case .failure(.timestampMissingOrWrongType):
             MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=timestamp key missing or wrong type")
             return
+        case .failure(.unsupportedSchemaVersion(let version)):
+            MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=unsupported schemaVersion=\(version)")
+            return
         }
+        let hr = payload.heartRateBpm
+        MindWaveDebugLogger.log(.contract, "watch payload decoded channel=\(channel) schemaVersion=\(payload.schemaVersion)")
 
-        // 範囲ログ（既存の有効範囲は変更しない）
-        if hr <= 0 {
-            MindWaveDebugLogger.log(.error, "decode warning channel=\(channel) bpm=\(hr) value ≤0")
-        } else if hr > 250 {
-            MindWaveDebugLogger.log(.error, "decode warning channel=\(channel) bpm=\(hr) unrealistic value >250")
+        let sampleDate = payload.measuredAt
+        guard hr.isFinite, (35...220).contains(hr),
+              sampleDate.timeIntervalSince1970.isFinite,
+              sampleDate.timeIntervalSince1970 > 0, sampleDate <= Date() else {
+            MindWaveDebugLogger.log(.error, "decode failed channel=\(channel) reason=invalid HR or measurement timestamp")
+            return
         }
-
-        let sampleDate = Date(timeIntervalSince1970: timestamp)
         let summary    = String(format: "%.0f bpm", hr)
         let debugText  = String(format: "%.0f bpm | %@ | %@", hr, channel, formatTime(sampleDate))
 
         // MainActor でUIプロパティを更新し、ViewModelのコールバックを呼ぶ
         Task { @MainActor [self] in
+            guard latestWatchHeartRateDate == nil || sampleDate > latestWatchHeartRateDate! else {
+                MindWaveDebugLogger.log(.watch, "sample skipped channel=\(channel) reason=duplicate or older timestamp")
+                return
+            }
             latestWatchHeartRate     = hr
             latestWatchHeartRateDate = sampleDate
             watchMessageCount       += 1
@@ -217,7 +270,7 @@ extension WatchConnectivityManager: WCSessionDelegate {
             lastPayloadDebug         = debugText
             lastReceiveChannel       = channel
             MindWaveDebugLogger.log(.watch, "decoded channel=\(channel) bpm=\(Int(hr)) count=\(watchMessageCount)")
-            MindWaveDebugLogger.log(.watch, "delivering heart rate to MindWaveViewModel")
+            MindWaveDebugLogger.log(.watch, "[PhoneLink] payload received channel=\(channel) fields=type,heartRate,timestamp bpm=\(Int(hr))")
             onHeartRateReceived?(hr, sampleDate)
         }
     }

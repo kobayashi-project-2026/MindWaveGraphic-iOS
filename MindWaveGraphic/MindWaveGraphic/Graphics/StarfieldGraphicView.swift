@@ -30,9 +30,9 @@ import SwiftUI
 ///     現段階（実測確認中）は true を使用すること。
 struct StarfieldGraphicView: View {
     let input: GraphicInput
-    /// 数値オーバーレイ表示フラグ。デフォルトtrue（確認段階）。
+    /// 数値オーバーレイ表示フラグ。通常の表示では非表示。
     /// 本番非表示にするときは TeamGraphicView で false に変更する。
-    var showsParameterOverlay: Bool = true
+    var showsParameterOverlay: Bool = false
 
     // 800個の星。初回のみ生成し、フレームごとに再生成しない。
     @State private var stars: [Star] = StarfieldGraphicView.buildStars()

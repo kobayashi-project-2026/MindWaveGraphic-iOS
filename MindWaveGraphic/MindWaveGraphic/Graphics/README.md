@@ -1,5 +1,7 @@
 # グラフィックチーム向け実装ガイド
 
+> ホームの既定表示と改善ガイドのコックピットは `HarukaSpaceGraphicView.swift` を使用する。ホームで `mw_graphic_style=classic` を選ぶと `SpaceshipStateGraphicView.swift` に切り替わる。演出の編集先と確認方法は[宇宙グラフィックのガイド](../../../docs/HARUKA_GRAPHIC.md)を参照。以下の登録手順は、新しい描画ビューを組み込む場合に使う。
+
 ## 1. グラフィックチームが編集するファイル
 
 | ファイル | 操作 |

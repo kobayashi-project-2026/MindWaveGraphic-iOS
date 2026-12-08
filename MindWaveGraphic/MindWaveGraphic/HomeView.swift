@@ -1,301 +1,1117 @@
-//
-//  HomeView.swift
-//  MindWaveGraphic
-//
-//  没入型ホーム画面。旧 Live タブの計測機能をすべてここに統合。
-//  Starfield グラフィックを画面全面に描画し、UI を薄いオーバーレイとして重ねる。
-//  ViewModel は ContentView からの EnvironmentObject を使用し、新規生成はしない。
-//
-
 import SwiftUI
-import Combine
 
-/// アプリの中心画面。Starfield を全画面背景として使用し、Watch ライブ計測を行う。
-/// 旧 Live タブの GraphicHostView・心拍/HRV 表示・計測開始停止・Debug シートをすべて含む。
-/// ViewModelは ContentView から @EnvironmentObject で受け取る（新規生成しない）。
+// MARK: - HomeView
+
 struct HomeView: View {
     @EnvironmentObject var viewModel: MindWaveViewModel
-    /// ガイドタブへ遷移するためのバインディング（ContentViewのselectedTabを参照）
+    @EnvironmentObject var flowState: AppFlowState
+    // 設定画面は共通メニューと同じ経路（AppNavigationManager.activeModal）で開き、表示状態を一元化する
+    @EnvironmentObject var navManager: AppNavigationManager
     @Binding var selectedTab: Int
 
-    // MARK: - UI State
-    /// 計測経過時間（秒）。計測停止でリセット。
-    @State private var elapsed: Int = 0
-    /// LIVE ドット点滅フラグ
-    @State private var liveDotVisible: Bool = true
-    /// Debug 診断シートの表示フラグ（DEBUG ビルドのみ使用）
-    @State private var showDebugSheet = false
-    /// Account シートの表示フラグ
-    @State private var showAccountSheet = false
+    @State private var showStatusDetail     = false
+    @State private var showAcuteStart       = false
+    @State private var openAcuteCheckInAfterDismiss = false
+    @State private var showDemoControls = false
+    @AppStorage("sim_demo_score") private var demoScore = 12.0
+    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
 
-    // MARK: - Timers
-    private let sessionTimer = Timer.publish(every: 1, on: .main, in: .common).autoconnect()
-    private let blinkTimer   = Timer.publish(every: 0.8, on: .main, in: .common).autoconnect()
+    private var displayInput: GraphicInput { viewModel.graphicInput }
 
-    // MARK: - Computed
-    /// Watch 鮮度があり HRV が未取得の場合、HRV 待機中を示す
-    private var isHRVWaiting: Bool {
-        viewModel.isWatchSampleFresh && !viewModel.didFetchHRV && !viewModel.isMockMode
+    // 表示上のスコア帯。心理状態の診断や検知には使わない。
+    private var isHyperTensionState: Bool {
+        guard displayInput.score >= 66.0, hasDisplayData else { return false }
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["MW_EDGE_GUIDE_DEMO"] == "1" { return true }
+        #endif
+        return !viewModel.isMockMode
+    }
+
+    private var hasDisplayData: Bool { viewModel.isMockMode || viewModel.acuteResult != nil }
+
+    /// グラフィックに渡す値の出どころ（未計測は待機の表示にする。GraphicInput は変えない）
+    private var graphicDataStatus: GraphicDataStatus {
+        if viewModel.isMockMode { return .demo }
+        if viewModel.acuteResult != nil { return .prototype }
+        return .unmeasured
+    }
+
+    private var scoreIntensity: Double { min(max(displayInput.score / 100.0, 0), 1) }
+
+    private var accentColor: Color {
+        HarukaSpaceGraphicView.instrumentColor(score: hasDisplayData ? displayInput.score : 0)
     }
 
     // MARK: - Body
 
     var body: some View {
-        ZStack {
-            // ── 全画面 Starfield 背景 ──────────────────────────────────
-            // GraphicPlugin → TeamGraphicView → StarfieldGraphicView に委譲。
-            // .ignoresSafeArea() でノッチ・タブバー下まで描画して没入感を出す。
-            GraphicHostView(input: viewModel.graphicInput)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .ignoresSafeArea()
+        GeometryReader { geo in
+            let availH   = geo.size.height
+            let dashH = min(128, max(100, availH * 0.16))
+            let graphicH = max(0, availH - dashH)
 
-            // ── UI オーバーレイ ──────────────────────────────────────
-            VStack(spacing: 0) {
-                topHUD
-                    .padding(.horizontal, 20)
-                    .padding(.top, 8)
+            ZStack(alignment: .top) {
+                // 1. 宇宙背景
+                Color(red: 0, green: 0.005, blue: 0.038).ignoresSafeArea()
 
-                Spacer()
+                // 2. 宇宙グラフィック（HarukaSasaki-bit さん PR #15）。
+                //    分析結果（displayInput）で動く。1033 の CockpitSpaceSceneView は同じグラフィックの古い複製のため使わない（二重描画を避ける）
+                if GraphicStyle.current == .haruka {
+                    HarukaSpaceGraphicView(input: displayInput, showsCenterMonitor: false)
+                        .environment(\.graphicDataStatus, graphicDataStatus)
+                        .ignoresSafeArea()
+                } else {
+                    ZStack {
+                        GraphicHostView(input: displayInput)
+                        CockpitFrameCanvas(scoreIntensity: scoreIntensity)
+                    }
+                    .environment(\.graphicDataStatus, graphicDataStatus)
+                    .frame(height: graphicH)
+                    .clipped()
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
 
-                bottomPanel
-                    .padding(.horizontal, 20)
-                    .padding(.bottom, 16)
+                // 4. ヘッダー上端グラデーション (可読性確保)
+                VStack(spacing: 0) {
+                    LinearGradient(
+                        colors: [Color.black.opacity(0.38), .clear],
+                        startPoint: .top, endPoint: .bottom
+                    )
+                    .frame(height: 60)
+                    Spacer()
+                }
+                .frame(height: graphicH)
+                .ignoresSafeArea(edges: .top)
+                .allowsHitTesting(false)
+
+                // 従来の背景と下部パネルの境界だけを暗くする。
+                if GraphicStyle.current == .classic {
+                    VStack(spacing: 0) {
+                        Spacer()
+                        LinearGradient(
+                            colors: [.clear,
+                                     Color(red: 0.02, green: 0.04, blue: 0.12).opacity(0.55),
+                                     Color(red: 0.04, green: 0.06, blue: 0.16).opacity(0.90),
+                                     Color(red: 0.04, green: 0.07, blue: 0.18)],
+                            startPoint: .top, endPoint: .bottom
+                        )
+                        .frame(height: 60)
+                    }
+                    .frame(height: graphicH)
+                    .ignoresSafeArea(edges: .top)
+                    .allowsHitTesting(false)
+                }
+
+                // 6. ヘッダー ＋ 過緊張時の上部通知バナー（PR #5）＋ 改善途中（全体UI 24〜25 ページ）。医学的な警告ではない
+                VStack(spacing: 10) {
+                    headerBar
+                    // PR #5（ne241033-znt）のバナーを使う。急性緊張スコア（ne241223-rgb・試作）のときは参考値と分かる文言にする
+                    HyperTensionTopBanner(
+                        isVisible: isHyperTensionState,
+                        message: viewModel.acuteResult != nil && !viewModel.isMockMode
+                            ? "緊張が高めのようです（試作スコア・参考値）— 「整える」で落ち着こう"
+                            : "過緊張状態を検知しました — 「整える」で落ち着こう"
+                    ) {
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
+                            selectedTab = 1
+                        }
+                    }
+                    .accessibilityIdentifier("tension_banner")
+                    if let p = flowState.pendingImprovement {
+                        Button { selectedTab = 1 } label: {
+                            Text("改善を再開（\(p.exercise.title)） ›")
+                                .font(.system(size: 12, weight: .medium))
+                                .foregroundStyle(.black)
+                                .padding(.horizontal, 14).padding(.vertical, 6)
+                                .background(Capsule().fill(Color.cyan.opacity(0.9)))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("pending_improvement")
+                    }
+                }
+                .padding(.top, 8)
+                .padding(.horizontal, 18)
+                .animation(.spring(response: 0.4, dampingFraction: 0.8), value: isHyperTensionState)
+                .zIndex(50)
+
+                // 7. コックピット計器パネルの右端から横スライドでひょこっと登場するもこりん
+                VStack(spacing: 0) {
+                    Spacer()
+                    MokorinCockpitPopupView(
+                        isHyperTension: isHyperTensionState,
+                        isMeasuring: viewModel.isAcuteSessionRunning,
+                        onOpenChat: { navManager.navigate(to: .aiChat) },
+                        onTapNavigateToGuide: {
+                            withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
+                                selectedTab = 1
+                            }
+                        }
+                    )
+                    .padding(.bottom, dashH + 8)
+                }
+                .zIndex(40)
+
+                // 7b. 実験モード（もこりんからの問いかけ・「違う？」）。フラグがオフ（既定）のときは何も出さない（2026-11-25）
+                VStack(spacing: 0) {
+                    Spacer()
+                    ExperimentHomeOverlay(experiment: viewModel.experiment,
+                                          isMeasuring: viewModel.isAcuteSessionRunning,
+                                          displayedScore: displayInput.score,
+                                          displayedModelVersion: viewModel.currentScoreModelVersion)
+                        .padding(.bottom, dashH + 150)
+                }
+                .zIndex(45)
+
+                // 8. コックピット下部
+                VStack(spacing: 0) {
+                    Spacer()
+                    cockpitConsole(dashH: dashH)
+                }
             }
         }
-        .onAppear { elapsed = 0 }
-        .onChange(of: viewModel.isLiveMonitoring) { _, active in
-            if !active { elapsed = 0 }
+        .modifier(CockpitPulseFeed())
+        .mokorinSheet(isPresented: $showAcuteStart, onDismiss: {
+            if openAcuteCheckInAfterDismiss {
+                openAcuteCheckInAfterDismiss = false
+                navManager.navigate(to: .dialogue)
+            }
+        }) {
+            HomeAcuteStartSheet(initialRating: flowState.mokorinMemory?.checkIn?.acuteQ0,
+                                checkIn: flowState.mokorinMemory?.checkIn) {
+                openAcuteCheckInAfterDismiss = true
+                showAcuteStart = false
+            }
+            .environmentObject(viewModel)
         }
-        .onReceive(sessionTimer) { _ in
-            if viewModel.isLiveMonitoring { elapsed += 1 }
+        .mokorinSheet(isPresented: $showDemoControls) {
+            NavigationStack {
+                GraphicDemoControlsView()
+                    .environmentObject(viewModel)
+                    .navigationTitle("コックピットのデモ")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("閉じる") { showDemoControls = false }
+                        }
+                    }
+            }
+            .preferredColorScheme(.dark)
         }
-        .onReceive(blinkTimer) { _ in
-            liveDotVisible = viewModel.isLiveMonitoring ? !liveDotVisible : true
-        }
-        .onChange(of: viewModel.graphicInput.score) { _, _ in
-            // スコア変化時の animation は StarfieldGraphicView 内で処理済み
-        }
-        .sheet(isPresented: $showAccountSheet) {
-            AccountView()
-        }
-        .sheet(isPresented: $showDebugSheet) {
-            DebugDiagnosticsView()
-                .environmentObject(viewModel)
+        .mokorinSheet(isPresented: $showStatusDetail) {
+            statusDetailSheet
                 .presentationDetents([.medium, .large])
         }
     }
 
-    // MARK: - Top HUD
+    // MARK: - Header
 
-    /// アプリ名・計測時間・接続状態・プロフィールボタンを表示する上部 HUD
-    private var topHUD: some View {
-        HStack(alignment: .center) {
-            // アプリ名 + 経過時間
-            VStack(alignment: .leading, spacing: 2) {
-                Text("Mind Wave")
-                    .font(.system(size: 17, weight: .ultraLight))
-                    .foregroundStyle(.white.opacity(0.90))
-                    .tracking(2)
-                if viewModel.isLiveMonitoring {
-                    Text(timeString)
-                        .font(.system(size: 11, weight: .light, design: .monospaced))
-                        .foregroundStyle(.white.opacity(0.40))
-                        .transition(.opacity)
+    private var headerBar: some View {
+        HStack(spacing: 0) {
+            // 左: 接続状態
+            Button { showStatusDetail = true } label: {
+                HStack(spacing: 5) {
+                    Circle()
+                        .fill(statusDot)
+                        .frame(width: 5, height: 5)
+                        .shadow(color: statusDot.opacity(0.9), radius: 4)
+                    Text(statusShort)
+                        .font(.system(size: 8.5, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Color.white.opacity(0.80))
+                        .tracking(0.8)
                 }
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(Color.black.opacity(0.42))
+                .clipShape(Capsule())
+                .overlay(Capsule().strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5))
             }
+            .buttonStyle(.plain)
+            .frame(minWidth: 44, minHeight: 44)
+            .accessibilityLabel("接続状態、" + statusShort)
+            .accessibilityIdentifier("home_connection")
 
             Spacer()
 
-            // Active Source / LIVE ドット
-            HStack(spacing: 5) {
-                Circle()
-                    .fill(viewModel.isLiveMonitoring ? MindWaveTheme.accent : .white.opacity(0.3))
-                    .opacity(viewModel.isLiveMonitoring ? (liveDotVisible ? 1.0 : 0.20) : 0.35)
-                    .frame(width: 6, height: 6)
-                    .shadow(color: viewModel.isLiveMonitoring
-                            ? MindWaveTheme.accent.opacity(0.9) : .clear, radius: 4)
-                Text(statusLabel)
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(viewModel.isLiveMonitoring
-                                     ? MindWaveTheme.accent : .white.opacity(0.30))
-                    .tracking(1.2)
+            // センタータイトル
+            HStack(spacing: 0) {
+                Text("MINDWAVE")
+                    .font(.system(size: 13.5, weight: .ultraLight, design: .monospaced))
+                    .foregroundStyle(Color.white.opacity(0.96))
+                    .tracking(2.2)
+                Text("GRAPHIC")
+                    .font(.system(size: 13.5, weight: .ultraLight, design: .monospaced))
+                    .foregroundStyle(accentColor.opacity(0.98))
+                    .tracking(2.2)
+                    .shadow(color: accentColor.opacity(0.45), radius: 10)
+                    .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
             }
-            .padding(.trailing, 14)
-            .animation(.easeInOut(duration: 0.3), value: viewModel.isLiveMonitoring)
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .padding(.vertical, 6)
+            .padding(.horizontal, 10)
+            .background(
+                RoundedRectangle(cornerRadius: 7)
+                    .fill(Color.black.opacity(0.48))
+                    .overlay(RoundedRectangle(cornerRadius: 7)
+                        .strokeBorder(Color.white.opacity(0.07), lineWidth: 0.5))
+            )
 
-            // プロフィールボタン → AccountView シート
-            Button { showAccountSheet = true } label: {
-                Image(systemName: "person.crop.circle")
-                    .font(.system(size: 21, weight: .light))
-                    .foregroundStyle(.white.opacity(0.60))
-            }
-            .buttonStyle(.plain)
+
+            Spacer()
+
+            Image(systemName: "gearshape")
+                .font(.system(size: 14, weight: .light))
+                .foregroundStyle(Color.white.opacity(0.80))
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+                #if DEBUG
+                .gesture(LongPressGesture(minimumDuration: 0.8)
+                    .exclusively(before: TapGesture())
+                    .onEnded { gesture in
+                        switch gesture {
+                        case .first: showDemoControls = true
+                        case .second: navManager.navigate(to: .settings)
+                        }
+                    })
+                #else
+                .onTapGesture { navManager.navigate(to: .settings) }
+                #endif
+                .accessibilityAddTraits(.isButton)
+                .accessibilityLabel("設定")
+                .accessibilityIdentifier("home_settings")
+                .accessibilityAction { navManager.navigate(to: .settings) }
         }
+        .frame(height: 36)
     }
 
-    // MARK: - Bottom Panel
-
-    /// 生体指標（心拍・HRV）・状態名・計測開始停止・Debug ボタンを表示する下部パネル
-    private var bottomPanel: some View {
-        VStack(spacing: 10) {
-            // 状態名
-            if viewModel.activeDataSource != .unavailable {
-                Text(viewModel.graphicInput.state.displayName)
-                    .font(.system(size: 13, weight: .light))
-                    .foregroundStyle(.white.opacity(0.55))
-                    .animation(.easeInOut(duration: 0.4), value: viewModel.graphicInput.state)
-            }
-
-            // HRV 待機メッセージ
-            if isHRVWaiting {
-                Text("HRV測定を待機中")
-                    .font(.system(size: 10, weight: .light))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .transition(.opacity)
-            }
-
-            // 生体指標ストリップ（心拍・HRV）
-            biometricStrip
-
-            // 計測開始・停止
-            measurementButton
-
-            // ガイドへの導線（整える）
-            Button {
-                selectedTab = 1   // ガイドタブへ移動
-            } label: {
-                HStack(spacing: 5) {
-                    Image(systemName: "wind")
-                        .font(.system(size: 10))
-                    Text("今の状態を整える")
-                        .font(.system(size: 11, weight: .light))
+    private func cockpitConsole(dashH: CGFloat) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 9) {
+                CockpitHeartRateDial()
+                    .frame(maxWidth: .infinity)
+                Button {
+                    if viewModel.isAcuteSessionRunning {
+                        viewModel.finishAcuteSession()
+                    } else {
+                        showAcuteStart = true
+                    }
+                } label: {
+                    VStack(spacing: 7) {
+                        Image(systemName: viewModel.isAcuteSessionRunning ? "stop.fill" : "waveform.path.ecg")
+                            .font(.system(size: 16, weight: .medium))
+                        Text(viewModel.isAcuteSessionRunning ? "計測停止" : "計測開始")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(width: 60, height: 60)
+                    .background(Circle().fill(RadialGradient(
+                        colors: [accentColor.opacity(0.36), Color(red: 0.035, green: 0.07, blue: 0.13), .black],
+                        center: .topLeading, startRadius: 0, endRadius: 94)))
+                    .overlay(Circle().strokeBorder(accentColor.opacity(0.9), lineWidth: 2))
+                    .padding(5)
+                    .overlay(Circle().strokeBorder(accentColor.opacity(0.68),
+                                                    style: StrokeStyle(lineWidth: 3, dash: [1.4, 5])))
+                    .padding(3)
+                    .background(Circle().strokeBorder(.white.opacity(0.25)))
+                    .shadow(color: accentColor.opacity(0.18), radius: 6)
                 }
-                .foregroundStyle(.white.opacity(0.35))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("ガイドタブを開く")
-
-            // Debug ボタン（DEBUGビルドのみ）
-            #if DEBUG
-            Button { showDebugSheet = true } label: {
-                HStack(spacing: 3) {
-                    Image(systemName: "ant.circle")
-                        .font(.system(size: 9))
-                    Text("Debug")
-                        .font(.system(size: 9, weight: .medium))
+                .accessibilityIdentifier("home_measure_start_button")
+                .accessibilityLabel(viewModel.isAcuteSessionRunning ? "計測を停止する" : "急性緊張の計測前確認を開く")
+                Button {
+                    if viewModel.isMockMode { viewModel.setMockMode(false) }
+                    else { viewModel.applyCockpitDemo(bpm: demoBPM, score: demoScore) }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: viewModel.isMockMode ? "stop.fill" : "play.fill")
+                        Text(viewModel.isMockMode ? "デモ終了" : "デモ")
+                            .font(.caption.weight(.bold))
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .background(.black.opacity(0.7), in: RoundedRectangle(cornerRadius: 6))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.orange.opacity(0.55)))
                 }
-                .foregroundStyle(.white.opacity(0.22))
-                .padding(.horizontal, 8).padding(.vertical, 4)
-                .background(RoundedRectangle(cornerRadius: 6).fill(.white.opacity(0.06)))
+                .foregroundStyle(.orange)
+                .disabled(viewModel.isAcuteSessionRunning)
+                .opacity(viewModel.isAcuteSessionRunning ? 0.4 : 1)
+                .accessibilityIdentifier("cockpit_demo")
             }
-            .buttonStyle(.plain)
-            #endif
+            .padding(.horizontal, 8)
+            .background(RoundedRectangle(cornerRadius: 12).fill(LinearGradient(
+                colors: [Color(white: 0.18), Color(red: 0.035, green: 0.058, blue: 0.085), .black],
+                startPoint: .top, endPoint: .bottom)))
+            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.23)))
+
+            FlightDeckLever(accent: accentColor,
+                            onImprove: { selectedTab = 1 },
+                            onDialogue: { navManager.navigate(to: .aiChat) })
+                .frame(maxWidth: 330)
         }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 24)
+        .frame(maxWidth: .infinity)
+        .frame(height: dashH, alignment: .bottom)
     }
 
-    /// 心拍数と HRV SDNN をガラス調ストリップで表示する
-    private var biometricStrip: some View {
-        HStack(spacing: 0) {
-            biometricCell(icon: "heart.fill",
-                          value: heartRateString,
-                          unit: "bpm",
-                          accentColor: Color(red: 0.95, green: 0.35, blue: 0.35))
-            Rectangle()
-                .fill(.white.opacity(0.12))
-                .frame(width: 1, height: 32)
-            biometricCell(icon: "waveform.path.ecg",
-                          value: hrvString,
-                          unit: viewModel.didFetchHRV ? "ms" : "",
-                          accentColor: MindWaveTheme.accent)
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 10)
-        .background(.ultraThinMaterial.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
-        .overlay(RoundedRectangle(cornerRadius: 14)
-            .strokeBorder(.white.opacity(0.10), lineWidth: 1))
-    }
+    // MARK: - Status detail sheet
 
-    private func biometricCell(icon: String, value: String,
-                                unit: String, accentColor: Color) -> some View {
-        VStack(spacing: 3) {
-            Image(systemName: icon)
-                .font(.system(size: 10))
-                .foregroundStyle(accentColor.opacity(0.75))
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text(value)
-                    .font(.system(size: 24, weight: .light, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.88))
-                    .contentTransition(.numericText())
-                if !unit.isEmpty {
-                    Text(unit)
-                        .font(.system(size: 9))
-                        .foregroundStyle(.white.opacity(0.38))
+    private var statusDetailSheet: some View {
+        NavigationStack {
+          ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack(spacing: 10) {
+                    Circle().fill(statusDot).frame(width: 9, height: 9)
+                        .shadow(color: statusDot.opacity(0.8), radius: 4)
+                    Text(statusTitle).font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white)
+                }
+                Text(statusBody)
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .lineSpacing(3)
+                Divider().background(Color.white.opacity(0.10))
+                HStack {
+                    metricCell(label: "データソース", value: dataSourceText, color: statusDot)
+                    Divider().frame(height: 24)
+                    metricCell(label: "状態",
+                               value: viewModel.isAcuteSessionRunning ? "急性スコア計測中" : "停止中",
+                               color: viewModel.isAcuteSessionRunning ? .cyan : Color.white.opacity(0.3))
+                }
+                .padding(.vertical, 7)
+                .background(Color.white.opacity(0.03))
+                .clipShape(RoundedRectangle(cornerRadius: 7))
+                if let result = viewModel.acuteResult, !viewModel.isMockMode {
+                    Text("急性緊張スコア：試作・検証中")
+                        .font(.system(size: 14, weight: .semibold)).foregroundStyle(.cyan)
+                    Text(acuteStatusText(result.status))
+                        .font(.system(size: 12)).foregroundStyle(.white.opacity(0.8))
+                    acuteDetailRow("開始時30秒の平均HR", value: bpmText(result.baselineHeartRate))
+                    acuteDetailRow(result.status == .staleHR ? "最後に有効だった30秒平均HR" : "直近30秒の平均HR",
+                                   value: bpmText(result.currentMeanHeartRate))
+                    acuteDetailRow("心拍変化による補正", value: String(format: "%+.1f", result.hrAdjustmentPoints))
+                    Text("開始前の回答を基準に、心拍の変化を反映する研究用の試作です。心理状態の診断や、集中・パフォーマンスの良否の判定には使えません。")
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.55))
+                    V2ComparisonRows(experiment: viewModel.experiment, v1Score: result.score)
+                    if viewModel.isAcuteSessionRunning && result.status != .exerciseExcluded {
+                        Button("計測中に運動した：心拍による補正を停止") {
+                            viewModel.pauseAcuteCorrectionForExercise()
+                        }
+                        .font(.system(size: 12)).foregroundStyle(.orange)
+                    }
+                }
+                Divider().background(Color.white.opacity(0.10))
+                acuteDetailRow("SDNN（スコア補正には不使用）",
+                    value: !viewModel.isMockMode && viewModel.didFetchHRV
+                        ? String(format: "%.1f ms", viewModel.currentHRV) : "未取得")
+                acuteDetailRow("SDNN実測時刻",
+                    value: !viewModel.isMockMode && viewModel.didFetchHRV
+                        ? viewModel.latestHRVSampleDate.map { $0.formatted(date: .abbreviated, time: .standard) } ?? "時刻不明"
+                        : "—")
+            }
+            .padding(22)
+            .frame(maxWidth: .infinity, alignment: .leading)
+          }
+            .background(Color(red: 0.02, green: 0.02, blue: 0.07).ignoresSafeArea())
+            .navigationTitle("ミッションステータス")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("閉じる") { showStatusDetail = false }.foregroundStyle(.cyan)
                 }
             }
+        }
+        .preferredColorScheme(.dark)
+    }
+
+    private func metricCell(label: String, value: String, color: Color) -> some View {
+        VStack(spacing: 2) {
+            Text(value).font(.system(size: 13, weight: .medium)).foregroundStyle(color)
+            Text(label).font(.system(size: 9)).foregroundStyle(Color.white.opacity(0.35))
         }
         .frame(maxWidth: .infinity)
     }
 
-    /// ライブ取得開始・停止ボタン
-    private var measurementButton: some View {
-        Button { viewModel.toggleLiveMonitoring() } label: {
-            HStack(spacing: 8) {
-                Image(systemName: viewModel.isLiveMonitoring
-                      ? "stop.circle.fill" : "play.circle.fill")
-                    .font(.system(size: 14))
-                Text(viewModel.isLiveMonitoring ? "取得停止" : "ライブ取得開始")
-                    .font(.system(size: 13, weight: .medium))
-            }
-            .foregroundStyle(viewModel.isLiveMonitoring
-                             ? Color.orange.opacity(0.90) : MindWaveTheme.accent)
-            .padding(.horizontal, 24)
-            .padding(.vertical, 11)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(viewModel.isLiveMonitoring
-                          ? Color.orange.opacity(0.12)
-                          : MindWaveTheme.accent.opacity(0.15))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 12)
-                            .strokeBorder(
-                                viewModel.isLiveMonitoring
-                                    ? Color.orange.opacity(0.30)
-                                    : MindWaveTheme.accent.opacity(0.30),
-                                lineWidth: 1)
-                    )
-            )
+    private func acuteDetailRow(_ label: String, value: String) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(label).font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+            Text(value).font(.system(size: 13, design: .monospaced)).foregroundStyle(.white.opacity(0.85))
         }
-        .buttonStyle(.plain)
-        .animation(.easeInOut(duration: 0.25), value: viewModel.isLiveMonitoring)
+    }
+
+    private func bpmText(_ value: Double?) -> String {
+        value.map { String(format: "%.1f bpm", $0) } ?? "未取得"
+    }
+
+    private func acuteStatusText(_ status: MWAcuteScoreStatus) -> String {
+        switch status {
+        case .inactive: return "計測前"
+        case .awaitingBaseline: return "開始時の心拍を収集中・本人の回答を表示"
+        case .liveExperimental: return "本人の回答＋心拍変化（未検証）"
+        case .staleHR: return "新しい心拍がなく、最後のスコアを保持"
+        case .exerciseExcluded: return "運動の影響を避け、本人の回答を保持"
+        }
     }
 
     // MARK: - Helpers
 
-    private var timeString: String {
-        String(format: "%02d:%02d", elapsed / 60, elapsed % 60)
-    }
-
-    private var statusLabel: String {
-        switch viewModel.activeDataSource {
-        case .watchLive:   return "LIVE"
-        case .healthKit:   return "HK"
-        case .mock:        return "MOCK"
-        case .unavailable: return "待機中"
+    private var cockpitSource: MindDataSource {
+        if viewModel.isMockMode { return .mock }
+        switch viewModel.cockpitPulse(now: Date()) {
+        case .watch: return .watchLive
+        case .healthKit: return .healthKit
+        default: return .unavailable
         }
     }
 
-    private var heartRateString: String {
-        guard viewModel.didFetchHeartRate || viewModel.latestWatchHeartRate != nil else { return "---" }
-        return String(format: "%.0f", viewModel.currentHeartRate)
+    private var statusDot: Color {
+        switch cockpitSource {
+        case .watchLive:   return .cyan
+        case .healthKit:   return Color(red: 0.16, green: 0.82, blue: 0.55)
+        case .mock:        return .orange
+        case .unavailable: return Color.white.opacity(0.20)
+        }
     }
 
-    private var hrvString: String {
-        viewModel.didFetchHRV ? String(format: "%.0f", viewModel.currentHRV) : "---"
+    private var statusShort: String {
+        switch cockpitSource {
+        case .watchLive:   return "WATCH"
+        case .healthKit:   return "HK"
+        case .mock:        return "DEMO"
+        case .unavailable: return "STANDBY"
+        }
+    }
+
+    private var dataSourceText: String {
+        switch cockpitSource {
+        case .watchLive:   return "Apple Watch"
+        case .healthKit:   return "HealthKit"
+        case .mock:        return "デモ"
+        case .unavailable: return "心拍未受信"
+        }
+    }
+
+    private var statusTitle: String {
+        switch cockpitSource {
+        case .watchLive:   return "Watchから心拍を受信しました"
+        case .healthKit:   return "ヘルスケアの心拍"
+        case .mock:        return "デモモード"
+        case .unavailable: return "データを待っています"
+        }
+    }
+
+    private var statusBody: String {
+        if let result = viewModel.acuteResult, !viewModel.isMockMode {
+            return acuteStatusText(result.status)
+        }
+        switch cockpitSource {
+        case .watchLive:
+            return "計器に心拍と測定時刻を表示します。新しい値が届くと時刻も更新されます。"
+        case .healthKit:   return "HealthKit に記録された最新データを表示しています。"
+        case .mock:        return "ホームの「デモ終了」で実測表示に戻ります。"
+        case .unavailable: return "Apple Watchで「計測開始」を押すと、受信した心拍がホームに表示されます。"
+        }
     }
 }
+
+/// STEP 3.5の回答を再利用し、計測直前の運動だけを確認する。
+/// 認可ダイアログの待ち時間は、開始時30秒の計測窓に含めない。
+private struct HomeAcuteStartSheet: View {
+    @EnvironmentObject var viewModel: MindWaveViewModel
+    @Environment(\.dismiss) private var dismiss
+    let initialRating: Double?
+    /// 状況確認の答え（v2 の試験計算で、本人が答えた睡眠・体調だけを不確かさに使う。v1 には使わない）
+    var checkIn: MokorinCheckIn? = nil
+    let onReviewCheckIn: () -> Void
+
+    @State private var exercisedRecently: Bool? = nil
+    @State private var isStarting = false
+    @State private var cancelled = false
+    @State private var startError: String? = nil
+    @State private var startTask: Task<Void, Never>?
+
+    private var hasInitialRating: Bool {
+        initialRating.map { $0.isFinite && (0...10).contains($0) } ?? false
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    if hasInitialRating {
+                        Text("状況確認の「今、どのくらい緊張やストレスを感じている？」の答えを、今回の計測の基準にします。")
+                            .font(.system(size: 14))
+                        Text("直近5分に運動しましたか？")
+                            .font(.system(size: 17, weight: .semibold))
+                        HStack(spacing: 12) {
+                            exerciseChoice("はい", value: true)
+                            exerciseChoice("いいえ", value: false)
+                        }
+                        .disabled(isStarting)
+                        Text("運動した場合は心拍による補正を行わず、開始前の回答を表示します。")
+                            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                        Text("許可の確認後に計測を開始します。最初の30秒は基準となる心拍を集め、その後もデータが不足する間は本人の回答を保持します。")
+                            .font(.system(size: 12)).foregroundStyle(.white.opacity(0.6))
+                        if let startError {
+                            Text(startError).font(.system(size: 12)).foregroundStyle(.orange)
+                        }
+                        Button(action: beginAfterAuthorization) {
+                            HStack(spacing: 8) {
+                                if isStarting { ProgressView().tint(.black) }
+                                Text(isStarting ? "許可を確認しています" : "計測を開始")
+                            }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.black)
+                            .frame(maxWidth: .infinity).padding(.vertical, 14)
+                            .background(RoundedRectangle(cornerRadius: 12).fill(Color.cyan))
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(exercisedRecently == nil || isStarting)
+                        .opacity(exercisedRecently == nil ? 0.4 : 1)
+                    } else {
+                        Text("計測を始めるには、状況確認で「今、どのくらい緊張やストレスを感じている？」に答えてください。")
+                            .font(.system(size: 15))
+                        Button("状況確認で答える") { onReviewCheckIn() }
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(.cyan)
+                    }
+                    Text("急性緊張スコアは試作・検証中です。心理状態の診断には使えません。")
+                        .font(.system(size: 11)).foregroundStyle(.white.opacity(0.5))
+                }
+                .padding(24)
+                .foregroundStyle(.white.opacity(0.9))
+            }
+            .background(Color(red: 0.02, green: 0.02, blue: 0.07).ignoresSafeArea())
+            .navigationTitle("計測前の確認")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("キャンセル") {
+                        cancelled = true
+                        startTask?.cancel()
+                        dismiss()
+                    }
+                }
+            }
+        }
+        .preferredColorScheme(.dark)
+        .interactiveDismissDisabled(isStarting)
+        .onDisappear {
+            cancelled = true
+            startTask?.cancel()
+        }
+    }
+
+    private func exerciseChoice(_ title: String, value: Bool) -> some View {
+        Button { exercisedRecently = value } label: {
+            HStack {
+                Text(title)
+                Image(systemName: exercisedRecently == value ? "checkmark.circle.fill" : "circle")
+            }
+            .font(.system(size: 15))
+            .foregroundStyle(exercisedRecently == value ? Color.cyan : Color.white.opacity(0.7))
+            .frame(maxWidth: .infinity).padding(.vertical, 14)
+            .background(RoundedRectangle(cornerRadius: 10).fill(Color.white.opacity(0.07)))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("直近5分の運動：\(title)")
+        .accessibilityValue(exercisedRecently == value ? "選択済み" : "未選択")
+    }
+
+    private func beginAfterAuthorization() {
+        guard !isStarting, hasInitialRating, let rating = initialRating,
+              let exercised = exercisedRecently else { return }
+        isStarting = true
+        startError = nil
+        cancelled = false
+        startTask = Task { @MainActor in
+            await viewModel.requestHealthKitAuthorization()
+            guard !Task.isCancelled, !cancelled else { return }
+            guard viewModel.beginAcuteSession(tensionRating: rating, exercisedRecently: exercised, checkIn: checkIn) else {
+                startError = "計測を開始できませんでした。回答を確認して再試行してください。"
+                isStarting = false
+                return
+            }
+            viewModel.startLiveMonitoring()
+            isStarting = false
+            dismiss()
+        }
+    }
+}
+
+// MARK: - CockpitFrameCanvas (imageUI.png: ほぼ黒のストラット)
+
+private struct CockpitFrameCanvas: View {
+    let scoreIntensity: Double
+
+    var body: some View {
+        Canvas { ctx, size in
+            let sw = size.width
+            let sh = size.height
+            let strutW  = sw * 0.118
+            let strutH  = sh * 0.93
+            let bridgeY = sh * 0.85
+
+            var lS = Path()
+            lS.move(to: .zero)
+            lS.addLine(to: CGPoint(x: strutW, y: 0))
+            lS.addLine(to: CGPoint(x: 0, y: strutH))
+            lS.closeSubpath()
+            ctx.fill(lS, with: .color(Color.black.opacity(0.97)))
+
+            var lI = Path()
+            lI.move(to: CGPoint(x: strutW, y: 0))
+            lI.addLine(to: CGPoint(x: strutW * 0.70, y: 0))
+            lI.addLine(to: CGPoint(x: 0, y: strutH * 0.65))
+            lI.addLine(to: CGPoint(x: 0, y: strutH))
+            lI.closeSubpath()
+            ctx.fill(lI, with: .color(Color(red: 0.015, green: 0.030, blue: 0.090).opacity(0.28)))
+
+            var rS = Path()
+            rS.move(to: CGPoint(x: sw, y: 0))
+            rS.addLine(to: CGPoint(x: sw - strutW, y: 0))
+            rS.addLine(to: CGPoint(x: sw, y: strutH))
+            rS.closeSubpath()
+            ctx.fill(rS, with: .color(Color.black.opacity(0.97)))
+
+            var rI = Path()
+            rI.move(to: CGPoint(x: sw - strutW, y: 0))
+            rI.addLine(to: CGPoint(x: sw - strutW * 0.70, y: 0))
+            rI.addLine(to: CGPoint(x: sw, y: strutH * 0.65))
+            rI.addLine(to: CGPoint(x: sw, y: strutH))
+            rI.closeSubpath()
+            ctx.fill(rI, with: .color(Color(red: 0.015, green: 0.030, blue: 0.090).opacity(0.28)))
+
+            // ガラス反射光（ストラット内側の光沢感）
+            let refOp = 0.055 + scoreIntensity * 0.030
+            var refL1 = Path()
+            refL1.move(to: CGPoint(x: strutW * 0.03, y: sh * 0.07))
+            refL1.addLine(to: CGPoint(x: strutW * 0.58, y: sh * 0.05))
+            ctx.stroke(refL1, with: .color(Color.white.opacity(refOp)), lineWidth: 0.65)
+            var refL2 = Path()
+            refL2.move(to: CGPoint(x: strutW * 0.03, y: sh * 0.17))
+            refL2.addLine(to: CGPoint(x: strutW * 0.46, y: sh * 0.15))
+            ctx.stroke(refL2, with: .color(Color.white.opacity(refOp * 0.50)), lineWidth: 0.45)
+            var refR1 = Path()
+            refR1.move(to: CGPoint(x: sw - strutW * 0.03, y: sh * 0.07))
+            refR1.addLine(to: CGPoint(x: sw - strutW * 0.58, y: sh * 0.05))
+            ctx.stroke(refR1, with: .color(Color.white.opacity(refOp)), lineWidth: 0.65)
+            var refR2 = Path()
+            refR2.move(to: CGPoint(x: sw - strutW * 0.03, y: sh * 0.17))
+            refR2.addLine(to: CGPoint(x: sw - strutW * 0.46, y: sh * 0.15))
+            ctx.stroke(refR2, with: .color(Color.white.opacity(refOp * 0.50)), lineWidth: 0.45)
+
+            let bridgeH = sh - bridgeY
+            var bL = Path()
+            bL.move(to: CGPoint(x: 0, y: bridgeY))
+            bL.addLine(to: CGPoint(x: sw * 0.20, y: bridgeY + bridgeH * 0.10))
+            bL.addLine(to: CGPoint(x: sw * 0.38, y: sh))
+            bL.addLine(to: CGPoint(x: 0, y: sh))
+            bL.closeSubpath()
+            ctx.fill(bL, with: .color(Color.black.opacity(0.95)))
+
+            var bR = Path()
+            bR.move(to: CGPoint(x: sw, y: bridgeY))
+            bR.addLine(to: CGPoint(x: sw * 0.80, y: bridgeY + bridgeH * 0.10))
+            bR.addLine(to: CGPoint(x: sw * 0.62, y: sh))
+            bR.addLine(to: CGPoint(x: sw, y: sh))
+            bR.closeSubpath()
+            ctx.fill(bR, with: .color(Color.black.opacity(0.95)))
+
+            let eOff = strutW
+
+            var lE = Path()
+            lE.move(to: CGPoint(x: eOff, y: 0))
+            lE.addLine(to: CGPoint(x: 0, y: strutH - 1))
+            ctx.stroke(lE, with: .color(Color(hue: 0.625, saturation: 0.75, brightness: 0.85).opacity(0.10 + scoreIntensity * 0.06)), lineWidth: 9)
+            ctx.stroke(lE, with: .color(Color.white.opacity(0.14)), lineWidth: 0.7)
+
+            var rE = Path()
+            rE.move(to: CGPoint(x: sw - eOff, y: 0))
+            rE.addLine(to: CGPoint(x: sw, y: strutH - 1))
+            ctx.stroke(rE, with: .color(Color(hue: 0.625, saturation: 0.75, brightness: 0.85).opacity(0.10 + scoreIntensity * 0.06)), lineWidth: 9)
+            ctx.stroke(rE, with: .color(Color.white.opacity(0.14)), lineWidth: 0.7)
+
+            var tL = Path()
+            tL.move(to: CGPoint(x: eOff, y: 1))
+            tL.addLine(to: CGPoint(x: sw - eOff, y: 1))
+            ctx.stroke(tL, with: .color(Color.white.opacity(0.07)), lineWidth: 0.6)
+
+            // HUDコーナーブラケット（ビューポート上角マーカー）
+            let bLen: CGFloat = 13
+            let bOff: CGFloat = eOff + 5
+            let bY:   CGFloat = 12
+            let bCol = Color(hue: 0.625, saturation: 0.55, brightness: 0.85)
+                .opacity(0.30 + scoreIntensity * 0.14)
+            var bTL1 = Path()
+            bTL1.move(to: CGPoint(x: bOff, y: bY))
+            bTL1.addLine(to: CGPoint(x: bOff + bLen, y: bY))
+            ctx.stroke(bTL1, with: .color(bCol), lineWidth: 0.8)
+            var bTL2 = Path()
+            bTL2.move(to: CGPoint(x: bOff, y: bY))
+            bTL2.addLine(to: CGPoint(x: bOff, y: bY + bLen))
+            ctx.stroke(bTL2, with: .color(bCol), lineWidth: 0.8)
+            let bOffR = sw - eOff - 5
+            var bTR1 = Path()
+            bTR1.move(to: CGPoint(x: bOffR, y: bY))
+            bTR1.addLine(to: CGPoint(x: bOffR - bLen, y: bY))
+            ctx.stroke(bTR1, with: .color(bCol), lineWidth: 0.8)
+            var bTR2 = Path()
+            bTR2.move(to: CGPoint(x: bOffR, y: bY))
+            bTR2.addLine(to: CGPoint(x: bOffR, y: bY + bLen))
+            ctx.stroke(bTR2, with: .color(bCol), lineWidth: 0.8)
+
+            let alertT = max(0.0, scoreIntensity - 0.66) / 0.34
+            if alertT > 0.01 {
+                let red = Color(red: 0.96, green: 0.06, blue: 0.06)
+                var laG = Path()
+                laG.move(to: CGPoint(x: eOff, y: 0))
+                laG.addLine(to: CGPoint(x: 0, y: strutH - 1))
+                ctx.stroke(laG, with: .color(red.opacity(alertT * 0.30)), lineWidth: 16)
+                ctx.stroke(laG, with: .color(red.opacity(alertT * 0.52)), lineWidth: 3.5)
+                ctx.stroke(laG, with: .color(red.opacity(alertT * 0.72)), lineWidth: 1.2)
+                var raG = Path()
+                raG.move(to: CGPoint(x: sw - eOff, y: 0))
+                raG.addLine(to: CGPoint(x: sw, y: strutH - 1))
+                ctx.stroke(raG, with: .color(red.opacity(alertT * 0.30)), lineWidth: 16)
+                ctx.stroke(raG, with: .color(red.opacity(alertT * 0.52)), lineWidth: 3.5)
+                ctx.stroke(raG, with: .color(red.opacity(alertT * 0.72)), lineWidth: 1.2)
+                var taG = Path()
+                taG.move(to: CGPoint(x: eOff, y: 1))
+                taG.addLine(to: CGPoint(x: sw - eOff, y: 1))
+                ctx.stroke(taG, with: .color(red.opacity(alertT * 0.36)), lineWidth: 9)
+                ctx.stroke(taG, with: .color(red.opacity(alertT * 0.65)), lineWidth: 1.0)
+            }
+        }
+        .animation(.easeInOut(duration: 1.0), value: scoreIntensity)
+    }
+}
+
+/// Spring-centred mechanical lever. The rail alone handles horizontal movement.
+private struct FlightDeckLever: View {
+    let accent: Color
+    let onImprove: () -> Void
+    let onDialogue: () -> Void
+    @GestureState private var translation: CGFloat = 0
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geo in
+            let travel = max(1, geo.size.width * 0.30)
+            let position = max(-travel, min(travel, translation))
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(LinearGradient(colors: [Color(white: 0.2), Color(white: 0.045), .black],
+                                         startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(accent.opacity(0.35)))
+                Capsule().fill(.black).frame(height: 8).padding(.horizontal, 24)
+                HStack {
+                    Label("改善", systemImage: "chevron.left")
+                    Spacer()
+                    HStack(spacing: 4) { Text("対話"); Image(systemName: "chevron.right") }
+                }
+                .font(.caption.bold()).foregroundStyle(accent)
+                .padding(.horizontal, 13)
+                RoundedRectangle(cornerRadius: 6)
+                    .fill(LinearGradient(colors: [.gray, Color(white: 0.19), .black],
+                                         startPoint: .top, endPoint: .bottom))
+                    .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(accent))
+                    .overlay(Image(systemName: "line.3.vertical").foregroundStyle(.white))
+                    .frame(width: 54, height: 28)
+                    .shadow(color: .black, radius: 3, y: 2)
+                    .offset(x: position)
+            }
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 5)
+                .updating($translation) { value, state, _ in
+                    if abs(value.translation.width) > abs(value.translation.height) { state = value.translation.width }
+                }
+                .onEnded { value in
+                    let dx = value.translation.width
+                    guard abs(dx) >= travel * 0.46, abs(dx) > abs(value.translation.height) else { return }
+                    if dx < 0 { onImprove() } else { onDialogue() }
+                })
+            .animation(reduceMotion ? nil : .spring(duration: 0.22), value: translation == 0)
+        }
+        .frame(height: 44)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("操縦レバー")
+        .accessibilityHint("左で改善、右でもこりんと対話")
+        .accessibilityAdjustableAction { direction in
+            switch direction {
+            case .increment: onDialogue()
+            case .decrement: onImprove()
+            @unknown default: break
+            }
+        }
+        .accessibilityAction(named: "改善", onImprove)
+        .accessibilityAction(named: "対話", onDialogue)
+        .accessibilityIdentifier("flight_deck_lever")
+    }
+}
+
+// MARK: - CockpitLeverNav (shared across Home/Guide/History panels)
+
+struct CockpitLeverNav: View {
+    @Binding var selectedTab: Int
+    let accentColor: Color
+    /// 緊張が高いとき・改善途中のとき、「改善」を光らせてレバーの操作を促す（全体UI 9・11 ページ）
+    var highlightImprove: Bool = false
+    /// 「対話」（もこりんとの会話を開く）。2026-11-11 改善資料 2 ページ: 下部メニューを「対話」「改善」に変更。
+    /// 履歴は共通メニューの「履歴」から開ける
+    var onDialogue: () -> Void = {}
+    /// PR #5: 「改善」の位置を点滅させる
+    @State private var glowPulse = false
+
+    /// 対話はタブではなく会話の画面を開くため、レバーは改善（0）とホーム（1）の位置だけを示す
+    private var leverPos: Int {
+        switch selectedTab { case 1: return 0; default: return 1 }
+    }
+
+    /// tab = -1 は「対話」
+    private let navItems: [(label: String, icon: String, tab: Int)] = [
+        ("改善", "wind",       1),
+        ("ホーム", "house.fill", 0),
+        ("対話", "bubble.left.and.bubble.right.fill", -1),
+    ]
+
+    var body: some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 0) {
+                ForEach(navItems.indices, id: \.self) { i in
+                    let item = navItems[i]
+                    let active = selectedTab == item.tab
+                    let isGuideGlowing = (highlightImprove && item.tab == 1 && !active)
+
+                    Button {
+                        if item.tab < 0 { onDialogue(); return }
+                        withAnimation(.spring(response: 0.26, dampingFraction: 0.64)) {
+                            selectedTab = item.tab
+                        }
+                    } label: {
+                        VStack(spacing: 2) {
+                            Image(systemName: item.icon)
+                                .font(.system(size: 15, weight: (active || isGuideGlowing) ? .semibold : .light))
+                                .foregroundStyle(
+                                    active ? accentColor :
+                                    isGuideGlowing ? MindWaveCyberTheme.cyan :
+                                    Color.white.opacity(0.22)
+                                )
+                                .shadow(
+                                    color: active ? accentColor.opacity(0.65) :
+                                           isGuideGlowing ? MindWaveCyberTheme.cyan.opacity(glowPulse ? 0.95 : 0.35) :
+                                           .clear,
+                                    radius: isGuideGlowing ? 8 : 4
+                                )
+                            Text(item.label)
+                                .font(.system(size: 12, weight: .semibold))
+                                .foregroundStyle(
+                                    active ? accentColor :
+                                    isGuideGlowing ? MindWaveCyberTheme.cyan.opacity(glowPulse ? 1.0 : 0.7) :
+                                    Color.white.opacity(0.62)
+                                )
+                        }
+                        .frame(maxWidth: .infinity).frame(height: 36)
+                        // 緊張が高いとき・改善途中のとき「改善」を光らせる（全体UI 9・11 ページ、PR #5 の点滅）
+                        .background(
+                            Group {
+                                if isGuideGlowing {
+                                    Capsule()
+                                        .fill(MindWaveCyberTheme.cyan.opacity(glowPulse ? 0.18 : 0.05))
+                                        .overlay(
+                                            Capsule()
+                                                .strokeBorder(MindWaveCyberTheme.cyan.opacity(glowPulse ? 0.75 : 0.25), lineWidth: 0.8)
+                                        )
+                                        .padding(.horizontal, 12)
+                                }
+                            }
+                        )
+                        .scaleEffect(isGuideGlowing && glowPulse ? 1.06 : 1.0)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .animation(.easeInOut(duration: 0.18), value: active)
+                    .accessibilityIdentifier(item.tab == 1 ? "nav_calm" : item.tab == 0 ? "nav_home" : "nav_dialogue")
+                }
+            }
+            .onAppear {
+                withAnimation(.easeInOut(duration: 0.85).repeatForever(autoreverses: true)) {
+                    glowPulse = true
+                }
+            }
+
+            GeometryReader { geo in
+                let w = geo.size.width
+                let positions: [CGFloat] = [w * 0.163, w * 0.500, w * 0.837]
+                let knobX = positions[leverPos]
+
+                ZStack(alignment: .leading) {
+                    Canvas { ctx, size in
+                        let rw = size.width, rh = size.height
+                        let cr: CGFloat = rh / 2
+                        ctx.fill(
+                            Path(roundedRect: CGRect(x: 0, y: 0, width: rw, height: rh), cornerRadius: cr),
+                            with: .color(Color(red: 0.05, green: 0.09, blue: 0.20))
+                        )
+                        ctx.fill(
+                            Path(roundedRect: CGRect(x: 2, y: 2, width: rw-4, height: rh-4), cornerRadius: cr-2),
+                            with: .color(Color(red: 0.02, green: 0.03, blue: 0.10))
+                        )
+                        var rail = Path()
+                        rail.move(to: CGPoint(x: cr, y: rh/2))
+                        rail.addLine(to: CGPoint(x: rw-cr, y: rh/2))
+                        ctx.stroke(rail, with: .color(Color.white.opacity(0.06)), lineWidth: 0.8)
+                        ctx.stroke(
+                            Path(roundedRect: CGRect(x: 0.4, y: 0.4, width: rw-0.8, height: rh-0.8), cornerRadius: cr),
+                            with: .color(Color.white.opacity(0.08)), lineWidth: 0.5
+                        )
+                        for xf in [0.163, 0.500, 0.837] as [Double] {
+                            let mx = rw * xf
+                            ctx.fill(
+                                Path(ellipseIn: CGRect(x: mx-1.8, y: rh/2-1.8, width: 3.6, height: 3.6)),
+                                with: .color(Color.white.opacity(0.14))
+                            )
+                        }
+                    }
+                    .frame(height: 15)
+
+                    Capsule()
+                        .fill(accentColor.opacity(0.14))
+                        .frame(width: 40, height: 11)
+                        .blur(radius: 6)
+                        .offset(x: knobX - 20, y: 2)
+                        .animation(.spring(response: 0.26, dampingFraction: 0.64), value: leverPos)
+
+                    ZStack {
+                        Capsule()
+                            .fill(LinearGradient(
+                                colors: [Color(red: 0.22, green: 0.30, blue: 0.52),
+                                         Color(red: 0.08, green: 0.12, blue: 0.26)],
+                                startPoint: .top, endPoint: .bottom))
+                        Capsule()
+                            .fill(LinearGradient(
+                                colors: [Color.white.opacity(0.24), .clear],
+                                startPoint: .top, endPoint: .center))
+                        Capsule().strokeBorder(accentColor.opacity(0.88), lineWidth: 1.0)
+                        HStack(spacing: 3.5) {
+                            ForEach(0..<3, id: \.self) { _ in
+                                Rectangle()
+                                    .fill(Color.white.opacity(0.12))
+                                    .frame(width: 1, height: 8)
+                            }
+                        }
+                    }
+                    .frame(width: 48, height: 20)
+                    .shadow(color: accentColor.opacity(0.50), radius: 6)
+                    .shadow(color: .black.opacity(0.40), radius: 3, y: 2)
+                    .offset(x: knobX - 24, y: -2.5)
+                    .animation(.spring(response: 0.26, dampingFraction: 0.64), value: leverPos)
+                }
+                .frame(height: 15)
+                .gesture(
+                    DragGesture(minimumDistance: 20)
+                        .onEnded { v in
+                            withAnimation {
+                                if v.translation.width > 40 {
+                                    if leverPos == 0 { selectedTab = 0 } else { onDialogue() }
+                                } else if v.translation.width < -40 {
+                                    selectedTab = 1
+                                }
+                            }
+                        }
+                )
+            }
+            .frame(height: 15)
+        }
+    }
+}
+
+private struct CockpitHeartRateDial: View {
+    @Environment(\.cockpitPulse) private var pulse
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let now = timeline.date
+            let value = pulse.reading?.value ?? pulse.bpm(at: now)
+            let digits = value.map { String(Int($0.rounded())) } ?? "—"
+            let source = pulse.sourceLabel(at: now)
+            let stamp = pulse.reading?.measuredAt.formatted(date: .omitted, time: .standard)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Image(systemName: "heart.fill").font(.system(size: 10))
+                    Text(digits).font(.system(size: 23, weight: .bold, design: .monospaced))
+                    Text("BPM").font(.system(size: 9, weight: .semibold))
+                }
+                Text(source).font(.caption2.bold())
+                if let stamp { Text(stamp).font(.caption2.monospacedDigit()) }
+            }
+            .lineLimit(1)
+            .minimumScaleFactor(0.78)
+            .foregroundStyle(pulse.bpm(at: now) == nil ? Color(white: 0.78) : .mint)
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(.black.opacity(0.85), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.mint.opacity(0.42)))
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("心拍数")
+            .accessibilityValue([source, value == nil ? nil : digits + " BPM", stamp].compactMap { $0 }.joined(separator: "、"))
+            .accessibilityIdentifier("cockpit_heart_rate")
+        }
+    }
+}
+
+struct GraphicDemoControlsView: View {
+    @EnvironmentObject var viewModel: MindWaveViewModel
+    @AppStorage("sim_demo_bpm") private var demoBPM = 72.0
+    @AppStorage("sim_demo_score") private var demoScore = 12.0
+
+    private func applyValues() {
+        viewModel.applyCockpitDemo(bpm: demoBPM, score: demoScore)
+    }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("デモモード", isOn: Binding(
+                    get: { viewModel.isMockMode },
+                    set: { enabled in
+                        if enabled { applyValues() } else { viewModel.setMockMode(false) }
+                    }
+                ))
+                .accessibilityIdentifier("graphic_demo_mode")
+            } footer: {
+                Text(viewModel.isAcuteSessionRunning ? "計測を停止するとデモを開始できます。" : "ホームの「デモ」からも開始・終了できます。")
+            }
+            Section("デモの心拍") {
+                HStack {
+                    Image(systemName: "heart.fill").foregroundStyle(.mint)
+                    Text(String(format: "%.0f BPM", demoBPM)).monospacedDigit()
+                }
+                Slider(value: $demoBPM, in: 40...170, step: 1)
+                    .accessibilityLabel("デモの心拍数")
+                HStack {
+                    ForEach([72, 100, 130], id: \.self) { value in
+                        Button("\(value) BPM") { demoBPM = Double(value) }
+                            .buttonStyle(.bordered)
+                    }
+                }
+            }
+            Section("宇宙グラフィックの強さ") {
+                Slider(value: $demoScore, in: 0...100, step: 1)
+                    .accessibilityLabel("宇宙グラフィックの強さ")
+            }
+            Button("初期値に戻す") { demoBPM = 72; demoScore = 12 }
+        }
+        .disabled(viewModel.isAcuteSessionRunning)
+        .onChange(of: demoBPM) { if viewModel.isMockMode { applyValues() } }
+        .onChange(of: demoScore) { if viewModel.isMockMode { applyValues() } }
+    }
+}
+
+// MARK: - Preview
 
 #Preview {
     HomeView(selectedTab: .constant(0))
         .environmentObject(MindWaveViewModel())
+        .environmentObject(AppFlowState())
+        .environmentObject(AppNavigationManager())
 }
